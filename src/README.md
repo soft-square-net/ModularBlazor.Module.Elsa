@@ -99,7 +99,9 @@ The event records are copied from `NewsRoom.Contracts`; the module references no
   approved before that choice, its unit's binding for the post kind, with an optional definition version. Without one no
   workflow starts, and no default is assumed: NewsRoom reports it on the project and publishes
   `project-binding-available` once there is one. What follows about post kind **bindings** is about those older
-  projects; for new ones, list a [default workflow](#default-workflows) in NewsRoom's post workflows.
+  projects; for new ones, list a [default workflow](#default-workflows) in NewsRoom's post workflows. A run workflow
+  waits while Content's per-tenant workflow switch is off: read the
+  [warning](../docs/content-workflows.md) before listing one.
 - **The instance** gets the input `projectId`, `postId`, `unitId` (the Section) and `postKind`, and the correlation id
   `newsroom-project:{projectId}`. Activities use these when their own `ProjectId`, `PostId`, `ContentId` or `UnitId`
   input is not set.
