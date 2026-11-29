@@ -6,10 +6,10 @@ using Elsa.Studio.Authentication.UI.Extensions;
 using Elsa.Studio.Contracts;
 using Elsa.Studio.Core.BlazorWasm.Extensions;
 using Elsa.Studio.Extensions;
+using Elsa.Studio.Localization;
 using Elsa.Studio.Localization.BlazorWasm.Extensions;
 using Elsa.Studio.Localization.Models;
 using Elsa.Studio.Models;
-using Elsa.Studio.Shell;
 using Elsa.Studio.Shell.Extensions;
 using Elsa.Studio.Workflows.Designer.Extensions;
 using Elsa.Studio.Workflows.Extensions;
@@ -19,6 +19,7 @@ using Microsoft.AspNetCore.Components.WebAssembly.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.JSInterop;
 using soft.square.net.ElsaStudio.Host;
+using soft.square.net.ElsaStudio.Host.Localization;
 
 // The run viewer is a client of its own, with a scope and an audience of its own: its tokens are good for reading runs
 // through Elsa's API and for nothing else on the platform.
@@ -27,7 +28,7 @@ string[] viewerScopes = ["openid", "profile", "email", "elsa.view"];
 
 var builder = WebAssemblyHostBuilder.CreateDefault(args);
 var configuration = builder.Configuration;
-builder.RootComponents.Add<App>("#app");
+builder.RootComponents.Add<StudioRoot>("#app");
 builder.RootComponents.Add<HeadOutlet>("head::after");
 builder.RootComponents.RegisterCustomElsaStudioElements();
 
@@ -74,11 +75,13 @@ builder.Services.AddAuthenticationUI(configuration.GetSection("Authentication:Lo
 builder.Services.AddRemoteBackend(backend);
 // Workflows only: no user, secret, diagnostics or dashboard modules, whose APIs the platform does not serve.
 builder.Services.AddWorkflowsModule(backend);
-// Studio's own translations. Its layout is left to right for every culture; right-to-left is not done here yet.
+// Elsa Studio's localization: its saved culture and MudBlazor's own translations. Its packages carry no translations
+// of Studio's texts; the Arabic ones are this host's, given through Elsa Studio's provider.
 builder.Services.AddLocalizationModule(new LocalizationConfig
 {
     ConfigureLocalizationOptions = options => configuration.GetSection("Localization").Bind(options)
 });
+builder.Services.AddArabicTexts();
 
 var app = builder.Build();
 // The token for the API is asked for with these scopes, which the viewer's client does not have.
@@ -89,5 +92,9 @@ if (signIn is not null && ((IJSInProcessRuntime)app.Services.GetRequiredService<
     signIn.BackendApiScopes = ["elsa.view"];
 }
 await app.UseElsaLocalization();
+// The platform's language, when it says one, over the culture Studio saved. It has to be set before the app runs: the
+// satellite resources are loaded for this culture.
+var asked = ((IJSInProcessRuntime)app.Services.GetRequiredService<IJSRuntime>()).Invoke<string?>("elsaStudioCulture");
+if (PlatformLanguage.Of(asked) is { } language) PlatformLanguage.Apply(language);
 await app.Services.GetRequiredService<IStartupTaskRunner>().RunStartupTasksAsync();
 await app.RunAsync();
