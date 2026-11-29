@@ -294,6 +294,13 @@ A `DeskReview` no longer transfers a review whose shift ended; Content returns i
   later refiling or return may still end it. Such a project stays open in NewsRoom with a finished workflow; publish it
   by hand in Content.
 
+## Decision tasks, the run timeline and the viewer
+
+- **Ask user** (`Platform.AskUser`) asks one user, or whoever holds a role permission on a running shift of a unit, to choose and optionally fill in simple fields, then goes on through the chosen outcome. The module stores the task (`decision_tasks`), shows it in "My work" and serves `GET /api/elsa/decisions/{id}` and `POST .../answer` to the platform's decision dialog. These two routes need no workflow permission: only the assignee, or whoever answered, gets anything but `404`. One answer wins (`409` after it), a cancelled run takes its open questions back, and an answer grants nothing. A field type outside the supported JSON Schema subset stops publishing. A sweeper delivers a stored answer that did not reach its run (`Elsa:Decisions:SweepInterval`, `RetryAfter`, `Grace`).
+- **Holders of a workflow permission** see the question, the schema and the answer in the run's state and journal, through Elsa's API.
+- **Timeline.** `GET /api/elsa/runs/{runId}/timeline?record={module}:{type}:{id}` gives step names, kinds, statuses and times: no definition, state, inputs or outputs. It answers only when the record's module, one of `Elsa:Timeline:RecordModules` (default `content`), says the caller may see that record and that the run belongs to it; otherwise `404`. No module serves that check yet.
+- **Run viewer.** A token of the `elsa-viewer` client may call only the routes that draw a run, none of which writes. It still needs the workflow permission, and is not limited to one run. Studio hosting: [studio/README.md](../studio/README.md).
+
 ## Engine hosting
 
 - **Own container.** A runtime module's service container has no keyed services, and Elsa registers some. `ElsaEngine` therefore builds Elsa in its own container. The host lends it logging, the environment, data protection and the tenant directory. The engine starts Elsa's hosted services and runs Elsa's request pipeline. Register activities, workflows and their dependencies in `ElsaEngine.AddElsa`, not in `ElsaModule.ConfigureServices`.

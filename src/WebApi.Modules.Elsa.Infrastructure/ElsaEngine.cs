@@ -14,6 +14,7 @@ using Elsa.Scheduling.Services;
 using Elsa.Tenants.Extensions;
 using Elsa.Workflows.Runtime.Distributed.Extensions;
 using Medallion.Threading.Postgres;
+using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Decisions;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Newsroom;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Newsroom.DryRun;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Newsroom.Runtime;
@@ -60,6 +61,7 @@ internal sealed class ElsaEngine : IAsyncDisposable
         services.AddSingleton(settings); // allowlisted module configuration only; never the host configuration root
         AddElsa(services, settings, configureElsa);
         services.AddNewsroom(host);
+        services.AddDecisions(host);
         configureServices?.Invoke(services);
         _services = services.BuildServiceProvider();
         _pipeline = BuildPipeline(_services);
@@ -167,6 +169,7 @@ internal sealed class ElsaEngine : IAsyncDisposable
     {
         var app = new ApplicationBuilder(services);
         app.UseRouting();
+        app.UseMiddleware<ElsaViewerGate>(); // a run viewer's token reads, whatever its user may do
         app.UseAuthorization();
         app.UseWorkflows(); // HTTP workflow triggers, under /workflows
         // The API, under /elsa/api. Not UseWorkflowsApi: it needs a builder that is also the route builder.
