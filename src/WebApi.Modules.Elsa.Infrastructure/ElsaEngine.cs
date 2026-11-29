@@ -18,6 +18,7 @@ using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Newsroom;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Newsroom.DryRun;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Newsroom.Runtime;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Newsroom.Workflows;
+using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Press;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Shipped;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.DataProtection;
@@ -70,10 +71,13 @@ internal sealed class ElsaEngine : IElsaRunner, IAsyncDisposable
         services.AddNewsroom(host);
         services.AddSingleton<ShippedWorkflowCatalog>();
         services.AddScoped<ShippedWorkflowImporter>();
+        services.AddScoped<ElsaPressDefinitions>();
         configureServices?.Invoke(services);
         _services = services.BuildServiceProvider();
-        _pipeline = BuildPipeline(_services);
+        _pipeline = BuildPipeline(_services, PressFiltered(settings));
     }
+
+    private static bool PressFiltered(IConfiguration settings) => settings.GetValue(ElsaPressFilter.Setting, false);
 
     /// <summary>
     /// The engine's own container. Work outside a request goes through <see cref="RunInTenantAsync{T}"/>.
@@ -162,7 +166,9 @@ internal sealed class ElsaEngine : IElsaRunner, IAsyncDisposable
             elsa.UseScheduling(); // delays and deadlines
             elsa.UseTenants();
             elsa.UseWorkflowsApi();
-            elsa.UseHttp();
+            // With the press filter, workflows may not call web addresses or be called at one: without Elsa's HTTP
+            // feature this engine has none of those activities.
+            if (!PressFiltered(settings)) elsa.UseHttp();
             elsa.AddActivitiesFrom<ElsaEngine>();
             DefaultWorkflows.Register(elsa);
             configure?.Invoke(elsa);
@@ -174,12 +180,14 @@ internal sealed class ElsaEngine : IElsaRunner, IAsyncDisposable
         services.AddSingleton<ITenantsProvider, ElsaPlatformTenantsProvider>();
     }
 
-    private static RequestDelegate BuildPipeline(IServiceProvider services)
+    private static RequestDelegate BuildPipeline(IServiceProvider services, bool pressFilter)
     {
         var app = new ApplicationBuilder(services);
         app.UseRouting();
         app.UseAuthorization();
-        app.UseWorkflows(); // HTTP workflow triggers, under /workflows
+        app.UseMiddleware<ElsaViewerGate>(); // a run viewer's token reads, whatever its user may do
+        if (pressFilter) app.UseMiddleware<ElsaPressFilter>(); // refuses by default, by the route that would run
+        else app.UseWorkflows(); // HTTP workflow triggers, under /workflows
         // The API, under /elsa/api. Not UseWorkflowsApi: it needs a builder that is also the route builder.
         app.UseEndpoints(endpoints =>
         {

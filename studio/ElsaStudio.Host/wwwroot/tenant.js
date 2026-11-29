@@ -12,4 +12,16 @@
         sessionStorage.setItem(key, asked);
     }
     window.elsaStudioTenant = function () { return sessionStorage.getItem(key); };
+
+    // ?viewer=1: the frame shows one run and signs in as the read-only client, which the module refuses every write.
+    // Kept in this window only: the editor's tab shares the session storage and must not become a viewer.
+    var viewer = new URLSearchParams(window.location.search).get('viewer') === '1';
+    window.elsaStudioViewer = function () { return viewer; };
+    if (viewer) {
+        // Only the run: without Studio's own bar and menu. Looks only; what a viewer may do is decided by the API.
+        var style = document.createElement('style');
+        style.textContent = '.mud-appbar, .mud-drawer { display: none !important; }' +
+            ' .mud-main-content { padding: 0 !important; margin: 0 !important; }';
+        document.head.appendChild(style);
+    }
 })();

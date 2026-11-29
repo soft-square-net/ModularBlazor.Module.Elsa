@@ -36,8 +36,11 @@ builder.Services.AddOpenIdConnectAuth(options =>
 // redirect). Elsa Studio's sign-in options have no extra authorization parameters; .NET's own do.
 builder.Services.AddOptions<RemoteAuthenticationOptions<OidcProviderOptions>>().Configure<IJSRuntime>((options, js) =>
 {
-    if (((IJSInProcessRuntime)js).Invoke<string?>("elsaStudioTenant") is { Length: > 0 } tenant)
+    var page = (IJSInProcessRuntime)js;
+    if (page.Invoke<string?>("elsaStudioTenant") is { Length: > 0 } tenant)
         options.ProviderOptions.AdditionalProviderParameters["tenant"] = tenant;
+    // The run viewer is a client of its own: its tokens only read (the module checks the token's client).
+    if (page.Invoke<bool>("elsaStudioViewer")) options.ProviderOptions.ClientId = "elsa-viewer";
 });
 
 var backend = new BackendApiConfig

@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure;
 
 namespace soft.square.net.WebApi.Modules.Elsa.UnitTests;
@@ -35,7 +36,7 @@ public class ElsaWorkflowPermissions
         {
             reached = true;
             return Task.CompletedTask;
-        });
+        }, new ConfigurationBuilder().Build());
         var context = new DefaultHttpContext();
 
         await middleware.InvokeAsync(context, null!); // no grant is even looked up

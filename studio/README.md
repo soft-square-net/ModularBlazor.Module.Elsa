@@ -7,10 +7,24 @@ Two projects, in neither the solution nor the module bundle. Nothing here runs u
 - `Module.ElsaStudio`: a client module that adds the "Workflow designer" document tab to the ContentDesigner studio
   (permission `workflow.design`). The tab frames the app for the signed-in tenant.
 
+## Run viewer
+
+`/studio/elsa/workflows/instances/<run id>/view?tenant=<tenant>&viewer=1` shows one run. In viewer mode the app signs
+in as the `elsa-viewer` client and hides Studio's bar and menu. The module refuses that client's tokens every Elsa API
+route but the ones the viewer needs to draw a run, none of which writes (`ElsaViewerGate`). Hiding buttons is not what
+keeps it read only.
+
+Not covered: the gate does not limit a viewer to one run, the same user can still sign in with another client, and the
+token's `api` scope reaches the rest of the platform's API as that user. Permission per run is a later step.
+
+The ContentDesigner studio opens it in a MudTail window from its "Workflow" button (trial: the button shows only when
+the page's address has `?workflowRun=<run id>`).
+
 ## What a host must set
 
 - Identity service: `Identity:ElsaStudioClient:RedirectUris` (`<gateway>/studio/elsa/authentication/login-callback`)
-  and `PostLogoutRedirectUris`. Without them the `elsa-studio` client is not registered.
+  and `PostLogoutRedirectUris`. Without them the `elsa-studio` client is not registered. The same two under
+  `Identity:ElsaViewerClient` register `elsa-viewer`.
 - Studio: `Authentication:OpenIdConnect:Authority` in its `appsettings.<Environment>.json`.
 
 No token is handed to the frame. Studio signs in by itself: the identity service's sign-in cookie answers without a

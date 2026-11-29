@@ -8,6 +8,7 @@ using soft.square.net.WebApi.Data;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Data;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Newsroom.Events;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Newsroom.Runtime;
+using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Press;
 
 namespace soft.square.net.WebApi.Modules.Elsa.Infrastructure;
 
@@ -26,6 +27,8 @@ public sealed class ElsaModule : IRuntimeModule, IModulePipeline
             // on ConnectionStrings:elsa for all tenants.
             [ElsaTenantEngines.Setting] = "false",
             ["Elsa:RunMigrations"] = "true",
+            // Trial: a fail-closed check in front of Elsa's API by each workflow's press, and no web request activities.
+            [ElsaPressFilter.Setting] = "false",
             ["Elsa:Newsroom:RecheckInterval"] = "00:05:00", // a waiting activity looks again at least this often
             ["Elsa:Newsroom:SettleDelay"] = "00:00:02",
             ["Elsa:Newsroom:RetryDelay"] = "00:00:30",

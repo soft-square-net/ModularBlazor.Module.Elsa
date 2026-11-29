@@ -1,10 +1,12 @@
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
+using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Press;
 using soft.square.net.WebApi.Contracts.Security;
 
 namespace soft.square.net.WebApi.Modules.Elsa.Infrastructure;
 
 /// <summary>Checks Elsa API operations against host-owned tenant grants, independent of Elsa's built-in user store.</summary>
-internal sealed class ElsaWorkflowPermissionMiddleware(RequestDelegate next)
+internal sealed class ElsaWorkflowPermissionMiddleware(RequestDelegate next, IConfiguration settings)
 {
     private const string View = "workflow.view";
     private const string Design = "workflow.design";
@@ -25,6 +27,10 @@ internal sealed class ElsaWorkflowPermissionMiddleware(RequestDelegate next)
             context.Response.StatusCode = StatusCodes.Status403Forbidden;
             return;
         }
+
+        // What the press filter inside Elsa decides by: the same grants, with their scopes.
+        if (settings.GetValue(ElsaPressFilter.Setting, false))
+            context.Items[PressAccess.Item] = await PressAccess.OfAsync(access, context.RequestAborted);
 
         await next(context);
     }
