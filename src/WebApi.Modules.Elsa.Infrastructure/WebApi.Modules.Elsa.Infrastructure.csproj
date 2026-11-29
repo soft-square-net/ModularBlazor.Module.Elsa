@@ -13,6 +13,10 @@
     <PackageReference Include="DistributedLock.Postgres" Version="1.3.2" />
   </ItemGroup>
   <ItemGroup>
+    <!-- Workflows that ship as files (see Shipped/ShippedWorkflows.cs). -->
+    <EmbeddedResource Include="Shipped\Workflows\*.json" LogicalName="ShippedWorkflows/%(Filename)%(Extension)" />
+  </ItemGroup>
+  <ItemGroup>
     <InternalsVisibleTo Include="$(SoftSquarePrefix).WebApi.Modules.Elsa.UnitTests" />
     <InternalsVisibleTo Include="$(SoftSquarePrefix).WebApi.Modules.Elsa.IntegrationTests" />
   </ItemGroup>

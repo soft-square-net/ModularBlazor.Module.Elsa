@@ -1,0 +1,48 @@
+{
+  "definitionId": "shipped-trial-review",
+  "version": 1,
+  "name": "Trial review",
+  "root": {
+    "type": "Elsa.Flowchart",
+    "version": 1,
+    "id": "flow",
+    "nodeId": "flow",
+    "name": "flow",
+    "metadata": {},
+    "customProperties": {},
+    "activities": [
+      {
+        "type": "Elsa.WriteLine",
+        "version": 1,
+        "id": "start",
+        "nodeId": "flow:start",
+        "name": "start",
+        "text": { "typeName": "String", "expression": { "type": "Literal", "value": "review started" } },
+        "metadata": { "designer": { "position": { "x": 0, "y": 0 } } }
+      },
+      {
+        "type": "Elsa.Event",
+        "version": 1,
+        "id": "wait",
+        "nodeId": "flow:wait",
+        "name": "wait",
+        "eventName": { "typeName": "String", "expression": { "type": "Literal", "value": "trial-reviewed" } },
+        "canStartWorkflow": false,
+        "metadata": { "designer": { "position": { "x": 260, "y": 0 } } }
+      },
+      {
+        "type": "Elsa.WriteLine",
+        "version": 1,
+        "id": "done",
+        "nodeId": "flow:done",
+        "name": "done",
+        "text": { "typeName": "String", "expression": { "type": "Literal", "value": "review done (v1)" } },
+        "metadata": { "designer": { "position": { "x": 520, "y": 0 } } }
+      }
+    ],
+    "connections": [
+      { "source": { "activity": "start", "port": "Done" }, "target": { "activity": "wait", "port": "In" } },
+      { "source": { "activity": "wait", "port": "Done" }, "target": { "activity": "done", "port": "In" } }
+    ]
+  }
+}

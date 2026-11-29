@@ -18,6 +18,7 @@ using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Newsroom;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Newsroom.DryRun;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Newsroom.Runtime;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Newsroom.Workflows;
+using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Shipped;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting;
@@ -25,6 +26,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using soft.square.net.WebApi.Contracts.Tenancy;
@@ -41,7 +43,7 @@ namespace soft.square.net.WebApi.Modules.Elsa.Infrastructure;
 /// filters every definition, instance and bookmark by it. Elsa resolves no tenant of its own.
 /// </para>
 /// </summary>
-internal sealed class ElsaEngine : IAsyncDisposable
+internal sealed class ElsaEngine : IElsaRunner, IAsyncDisposable
 {
     private readonly ServiceProvider _services;
     private readonly RequestDelegate _pipeline;
@@ -52,14 +54,22 @@ internal sealed class ElsaEngine : IAsyncDisposable
     /// <param name="configureElsa">Adds to Elsa's setup; for tests.</param>
     /// <param name="configureServices">Replaces services of the engine's container; for tests.</param>
     public ElsaEngine(IServiceProvider host, IConfiguration settings,
-        Action<IModule>? configureElsa = null, Action<IServiceCollection>? configureServices = null)
+        Action<IModule>? configureElsa = null, Action<IServiceCollection>? configureServices = null,
+        ElsaTenantDatabase? database = null)
     {
         using var context = InModuleLoadContext();
         var services = new ServiceCollection();
         BorrowHostServices(services, host);
+        // An engine of one tenant's database knows that tenant only: Elsa's background work, and every use of this
+        // engine, are refused for any other.
+        if (database is not null)
+            services.Replace(ServiceDescriptor.Singleton<ITenantDirectory>(
+                new OneTenantDirectory(host.GetRequiredService<ITenantDirectory>(), database.TenantId)));
         services.AddSingleton(settings); // allowlisted module configuration only; never the host configuration root
-        AddElsa(services, settings, configureElsa);
+        AddElsa(services, settings, configureElsa, database?.ConnectionString);
         services.AddNewsroom(host);
+        services.AddSingleton<ShippedWorkflowCatalog>();
+        services.AddScoped<ShippedWorkflowImporter>();
         configureServices?.Invoke(services);
         _services = services.BuildServiceProvider();
         _pipeline = BuildPipeline(_services);
@@ -118,9 +128,10 @@ internal sealed class ElsaEngine : IAsyncDisposable
         }
     }
 
-    private static void AddElsa(IServiceCollection services, IConfiguration settings, Action<IModule>? configure)
+    private static void AddElsa(IServiceCollection services, IConfiguration settings, Action<IModule>? configure,
+        string? tenantConnection)
     {
-        var connection = settings.GetConnectionString("elsa")
+        var connection = tenantConnection ?? settings.GetConnectionString("elsa")
             ?? throw new InvalidOperationException("The host must provide ConnectionStrings:elsa from a secret provider.");
         var databaseOptions = new ElsaDbContextOptions { SchemaName = settings["Elsa:Schema"] ?? "elsa" };
         var runMigrations = settings.GetValue("Elsa:RunMigrations", true);
@@ -236,7 +247,8 @@ internal sealed class ElsaEngine : IAsyncDisposable
         }
 
         // Without a tenant Elsa would read and write its default tenant's data, so there is no request without one.
-        if (context.RequestServices.GetService<ITenantContext>()?.Tenant is not { } tenant)
+        if (context.RequestServices.GetService<ITenantContext>()?.Tenant is not { } tenant ||
+            _services.GetRequiredService<ITenantDirectory>().Find(tenant.Id) is not { IsActive: true })
         {
             context.Response.StatusCode = StatusCodes.Status400BadRequest;
             return;

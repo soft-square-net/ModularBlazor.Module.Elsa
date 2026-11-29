@@ -39,6 +39,9 @@ public sealed class PostgresServer : IAsyncLifetime
 
     public async ValueTask InitializeAsync() => await _container.StartAsync();
 
+    /// <summary>The server itself, for tests that make tenant databases through the platform.</summary>
+    public string ConnectionString => _container.GetConnectionString();
+
     public async Task<string> NewDatabaseAsync(CancellationToken ct)
     {
         var name = "t" + Guid.NewGuid().ToString("N");

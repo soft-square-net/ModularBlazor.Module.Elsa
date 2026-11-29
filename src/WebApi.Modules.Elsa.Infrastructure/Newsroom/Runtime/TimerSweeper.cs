@@ -55,7 +55,7 @@ internal sealed class OverdueTimers(
 
 /// <summary>Runs <see cref="OverdueTimers"/> for each active tenant, as one of the module's hosted services.</summary>
 internal sealed class TimerSweeperService(
-    ElsaEngine engine, ITenantDirectory directory, IConfiguration settings, ILogger<TimerSweeperService> logger)
+    IElsaRunner engine, ITenantDirectory directory, IConfiguration settings, ILogger<TimerSweeperService> logger)
     : BackgroundService
 {
     public const string IntervalSetting = "Elsa:Newsroom:TimerSweepInterval";
@@ -66,6 +66,8 @@ internal sealed class TimerSweeperService(
         try
         {
             while (await timer.WaitForNextTickAsync(stoppingToken))
+            {
+                if (engine is ElsaTenantEngines engines) await engines.ReconcileAsync(stoppingToken);
                 foreach (var tenant in directory.All.Where(t => t.IsActive).ToArray())
                 {
                     try
@@ -79,6 +81,7 @@ internal sealed class TimerSweeperService(
                         logger.LogWarning(exception, "The timer sweep for tenant {Tenant} failed.", tenant.Id);
                     }
                 }
+            }
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }
     }

@@ -10,7 +10,7 @@ namespace soft.square.net.WebApi.Modules.Elsa.Infrastructure.Newsroom.Events;
 /// so the host delivers the event again. Everything it does is safe to do again: the inbox row is in the tenant's
 /// database and Elsa's changes are not part of that transaction.
 /// </summary>
-internal sealed class NewsroomEventHandler(ElsaEngine engine) : IIntegrationEventHandler
+internal sealed class NewsroomEventHandler(IElsaRunner engine) : IIntegrationEventHandler
 {
     public Task HandleAsync(IntegrationEnvelope envelope, CancellationToken ct) =>
         engine.RunInTenantAsync(envelope.TenantId, async (services, token) =>

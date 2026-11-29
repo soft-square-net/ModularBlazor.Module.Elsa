@@ -22,6 +22,9 @@ public sealed class ElsaModule : IRuntimeModule, IModulePipeline
         DefaultSettings = new Dictionary<string, string?>
         {
             ["Elsa:Schema"] = "elsa",
+            // Trial: each tenant's workflows in its own database (PostgreSQL only), one engine each. Off: one engine
+            // on ConnectionStrings:elsa for all tenants.
+            [ElsaTenantEngines.Setting] = "false",
             ["Elsa:RunMigrations"] = "true",
             ["Elsa:Newsroom:RecheckInterval"] = "00:05:00", // a waiting activity looks again at least this often
             ["Elsa:Newsroom:SettleDelay"] = "00:00:02",
@@ -45,9 +48,21 @@ public sealed class ElsaModule : IRuntimeModule, IModulePipeline
     public void ConfigureServices(IServiceCollection services, IConfiguration settings)
     {
         services.AddSingleton(settings);
-        services.AddSingleton(provider => new ElsaEngine(provider, settings));
-        services.AddSingleton<ITenantInitializer, ElsaTenantInitializer>();
-        services.AddHostedService<ElsaEngineService>(); // first: the sweeper starts after the engine
+        // The engines first: the sweeper starts after them.
+        var perTenant = ElsaTenantEngines.Enabled(settings);
+        if (perTenant)
+        {
+            services.AddSingleton(provider => new ElsaTenantEngines(provider, settings));
+            services.AddSingleton<IElsaRunner>(provider => provider.GetRequiredService<ElsaTenantEngines>());
+            services.AddHostedService(provider => provider.GetRequiredService<ElsaTenantEngines>());
+        }
+        else
+        {
+            services.AddSingleton(provider => new ElsaEngine(provider, settings));
+            services.AddSingleton<IElsaRunner>(provider => provider.GetRequiredService<ElsaEngine>());
+            services.AddSingleton<ITenantInitializer, ElsaTenantInitializer>();
+            services.AddHostedService<ElsaEngineService>();
+        }
         services.AddHostedService<TimerSweeperService>();
 
         // The events that start and resume workflows, with their inbox in each tenant's database.
@@ -56,13 +71,16 @@ public sealed class ElsaModule : IRuntimeModule, IModulePipeline
         services.AddIntegrationEvents<WorkflowEventsDbContext>(options => options.Source = "elsa");
         foreach (var pattern in NewsroomEventTypes.Subscriptions)
             services.AddIntegrationHandler<NewsroomEventHandler>(pattern);
+        if (perTenant) services.AddSingleton<ITenantInitializer, ElsaTenantEngineInitializer>();
     }
 
     public void ConfigurePipeline(IApplicationBuilder app)
     {
         app.UseMiddleware<ElsaWorkflowPermissionMiddleware>();
-        var engine = app.ApplicationServices.GetRequiredService<ElsaEngine>();
-        app.Run(engine.InvokeAsync);
+        var services = app.ApplicationServices;
+        app.Run(services.GetService<ElsaTenantEngines>() is { } engines
+            ? engines.InvokeAsync
+            : services.GetRequiredService<ElsaEngine>().InvokeAsync);
     }
 
     public void ConfigureEndpoint(IEndpointConventionBuilder endpoint) => endpoint.RequireAuthorization();
