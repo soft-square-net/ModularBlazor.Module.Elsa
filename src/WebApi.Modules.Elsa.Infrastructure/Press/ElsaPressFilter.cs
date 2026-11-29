@@ -73,7 +73,7 @@ internal sealed class ElsaPressFilter(RequestDelegate next)
         ElsaPressDefinitions definitions, ShippedWorkflowCatalog shipped)
     {
         private JsonObject? _body;
-        private readonly Dictionary<string, string?> _labels = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, (string? Label, bool Shipped)> _labels = new(StringComparer.Ordinal);
         private CancellationToken Ct => context.RequestAborted;
 
         /// <summary>Whoever may view or run a press's workflows may read its runs.</summary>
@@ -254,14 +254,20 @@ internal sealed class ElsaPressFilter(RequestDelegate next)
             return array.Select(n => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : throw Bad($"Name the {name}.")).ToList();
         }
 
-        private async Task<string?> LabelAsync(string definitionId)
+        private async Task<(string? Label, bool Shipped)> DefinitionAsync(string definitionId)
         {
-            if (!_labels.TryGetValue(definitionId, out var label))
-                _labels[definitionId] = label = ElsaPressDefinitions.LabelOf(await definitions.VersionsAsync(definitionId, Ct));
-            return label;
+            if (!_labels.TryGetValue(definitionId, out var found))
+            {
+                var versions = await definitions.VersionsAsync(definitionId, Ct);
+                _labels[definitionId] = found = (ElsaPressDefinitions.LabelOf(versions), shipped.AreShipped(versions));
+            }
+            return found;
         }
 
-        private bool Sees(string? label) => label is null ? access.View.Tenant : access.View.CanRead(label);
+        private async Task<string?> LabelAsync(string definitionId) => (await DefinitionAsync(definitionId)).Label;
+
+        private bool Sees(string? label, bool shippedDefault) =>
+            label is null ? access.View.Tenant : access.View.CanRead(label, shippedDefault);
 
         private async Task AllowAsync(string definitionId, PressScope scope)
         {
@@ -269,10 +275,10 @@ internal sealed class ElsaPressFilter(RequestDelegate next)
             if (route.Does == Does.Change && shipped.Ships(definitionId))
                 throw Forbidden("A shipped workflow is read-only; copy it under a new name.");
 
-            var label = await LabelAsync(definitionId);
+            var (label, isShipped) = await DefinitionAsync(definitionId);
             var allowed = label is null ? scope.Tenant
-                : route.Does == Does.Read ? scope.CanRead(label) : scope.CanChange(label);
-            if (!allowed) throw Sees(label) ? Forbidden() : Hidden();
+                : route.Does == Does.Read ? scope.CanRead(label, isShipped) : scope.CanChange(label);
+            if (!allowed) throw Sees(label, isShipped) ? Forbidden() : Hidden();
         }
 
         private async Task AllowInstanceAsync(string instanceId, PressScope scope)
@@ -350,7 +356,7 @@ internal sealed class ElsaPressFilter(RequestDelegate next)
             if (versions.Count > 0)
             {
                 label = ElsaPressDefinitions.LabelOf(versions) ?? throw Forbidden("The workflow's versions disagree about its press.");
-                if (!scope.CanChange(label)) throw Sees(label) ? Forbidden() : Hidden();
+                if (!scope.CanChange(label)) throw Sees(label, shipped.AreShipped(versions)) ? Forbidden() : Hidden();
                 if (stated is not null && stated != label) throw Forbidden("A workflow's press cannot be changed.");
             }
             else
@@ -450,11 +456,13 @@ internal sealed class ElsaPressFilter(RequestDelegate next)
             foreach (var item in items.ToList())
             {
                 if (item is not JsonObject entry || Text(entry, DefinitionId) is not { } id) continue;
-                var label = instances && Text(entry, "id") is { } run && bound.TryGetValue(run, out var of)
-                    ? of
-                    : await LabelAsync(id);
+                var (label, isShipped) = instances && Text(entry, "id") is { } run && bound.TryGetValue(run, out var of)
+                    ? (of, false)
+                    : await DefinitionAsync(id);
                 if (label is null) continue;
-                if (instances ? label == PressLabel.System || !seeing.Presses.Contains(label) : !seeing.CanRead(label))
+                if (instances
+                        ? label == PressLabel.System || !seeing.Presses.Contains(label)
+                        : !seeing.CanRead(label, isShipped))
                     continue;
                 visible.Add(item);
             }

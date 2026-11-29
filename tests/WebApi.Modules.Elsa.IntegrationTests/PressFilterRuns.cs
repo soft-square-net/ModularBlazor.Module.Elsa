@@ -269,12 +269,14 @@ public sealed class PressFilterRuns(PostgresServer postgres, ITestOutputHelper o
     public async Task A_press_admin_cannot_list_read_or_export_another_presses_workflow()
     {
         await using var world = await World.StartAsync(postgres);
+        await world.Replica.Engine.ImportShippedAsync(Tenants.A, Ct);
         var otherRow = (await world.StoredAsync("b-flow")).Split('|')[0];
 
         var list = await world.CallAsync(PressA, "GET", "/elsa/api/workflow-definitions?versionOptions=Latest&page=0&pageSize=50");
         list.Status.ShouldBeInRange(200, 299, list.Text);
         list.DefinitionIds.ShouldContain("a-flow");
-        list.DefinitionIds.ShouldContain("sys-flow");
+        list.DefinitionIds.ShouldContain("newsroom-run-post");
+        list.DefinitionIds.ShouldNotContain("sys-flow");
         list.DefinitionIds.ShouldNotContain("b-flow");
         list.Json["totalCount"]!.GetValue<int>().ShouldBe(list.DefinitionIds.Length);
         list.Text.ShouldNotContain("b-flow");
@@ -371,24 +373,47 @@ public sealed class PressFilterRuns(PostgresServer postgres, ITestOutputHelper o
     }
 
     [Fact]
-    public async Task System_and_shipped_defaults_are_read_only_for_a_press_and_shipped_ones_for_everyone()
+    public async Task A_press_reads_of_the_system_workflows_only_the_shipped_ones_and_changes_none()
     {
         await using var world = await World.StartAsync(postgres);
+        await world.Replica.Engine.ImportShippedAsync(Tenants.A, Ct);
         var before = await world.StoredAsync("sys-flow");
+        var row = before.Split('|')[0];
 
-        (await world.CallAsync(PressA, "GET", "/elsa/api/workflow-definitions/by-definition-id/sys-flow?versionOptions=Latest")).Status.ShouldBeInRange(200, 299);
-        (await world.CallAsync(PressA, "GET", "/elsa/api/workflow-definitions/sys-flow/export")).Status.ShouldBeInRange(200, 299);
-        (await world.SaveAsync(PressA, "sys-flow", null)).Status.ShouldBe(403);
-        (await world.SaveAsync(PressA, "sys-flow", "a")).Status.ShouldBe(403);
+        // The tenant's own system workflow is not there for a press: not to read, export, change or run.
         foreach (var (method, address) in new[]
         {
+            ("GET", "/elsa/api/workflow-definitions/by-definition-id/sys-flow?versionOptions=Latest"),
+            ("GET", $"/elsa/api/workflow-definitions/by-id/{row}"),
+            ("GET", "/elsa/api/workflow-definitions/sys-flow"),
+            ("GET", "/elsa/api/workflow-definitions/sys-flow/versions"),
+            ("GET", "/elsa/api/workflow-definitions/sys-flow/export"),
+            ("POST", "/elsa/api/workflow-definitions/sys-flow/export"),
             ("POST", "/elsa/api/workflow-definitions/sys-flow/publish"),
             ("POST", "/elsa/api/workflow-definitions/sys-flow/retract"),
             ("DELETE", "/elsa/api/workflow-definitions/sys-flow"),
             ("POST", "/elsa/api/workflow-definitions/sys-flow/execute"),
         })
-            (await world.CallAsync(PressA, method, address, method == "POST" ? "{}" : null)).Status.ShouldBe(403, $"{method} {address}");
+        {
+            var answer = await world.CallAsync(PressA, method, address, method == "POST" ? "{}" : null);
+            answer.Status.ShouldBe(404, $"{method} {address}: {answer.Text}");
+        }
+        (await world.CallAsync(PressA, "GET", "/elsa/api/workflow-definitions?versionOptions=Latest&definitionIds=sys-flow")).DefinitionIds.ShouldBeEmpty();
+        (await world.SaveAsync(PressA, "sys-flow", null)).Status.ShouldBe(404);
+        (await world.SaveAsync(PressA, "sys-flow", "a")).Status.ShouldBe(404);
         (await world.StoredAsync("sys-flow")).ShouldBe(before);
+
+        // A tenant's workflow does not become a shipped one by carrying the importer's mark.
+        var marked = JsonNode.Parse(await world.ModelAsync("marked-flow", PressLabel.System))!;
+        marked["customProperties"]!["softsquare.shipped.sha256"] = "0000";
+        var saved = await world.CallAsync(Admin, "POST", "/elsa/api/workflow-definitions", $"{{\"model\":{marked.ToJsonString()},\"publish\":true}}");
+        saved.Status.ShouldBeInRange(200, 299, saved.Text);
+        (await world.CallAsync(PressA, "GET", "/elsa/api/workflow-definitions/by-definition-id/marked-flow?versionOptions=Latest")).Status.ShouldBe(404);
+
+        // A shipped one is read and exported, and not changed or run.
+        (await world.CallAsync(PressA, "GET", "/elsa/api/workflow-definitions/by-definition-id/newsroom-run-post?versionOptions=Latest")).Status.ShouldBeInRange(200, 299);
+        (await world.CallAsync(PressA, "GET", "/elsa/api/workflow-definitions/newsroom-run-post/export")).Status.ShouldBeInRange(200, 299);
+        (await world.CallAsync(PressA, "POST", "/elsa/api/workflow-definitions/newsroom-run-post/execute", "{}")).Status.ShouldBe(403);
 
         foreach (var caller in new[] { PressA, Admin })
         {
@@ -526,8 +551,10 @@ public sealed class PressFilterRuns(PostgresServer postgres, ITestOutputHelper o
         (await world.CallAsync(PressA, "GET", $"/elsa/api/workflow-instances/{system}")).Status.ShouldBeInRange(200, 299);
         (await world.CallAsync(PressA, "GET", $"/elsa/api/workflow-instances/{system}/journal")).Status.ShouldBeInRange(200, 299);
         (await world.CallAsync(PressA, "GET", $"/elsa/api/workflow-instances/{world.Instances["a-flow"]}")).Status.ShouldBe(404);
-        // The default itself stays read-only for the press, run or not.
-        (await world.CallAsync(PressA, "POST", "/elsa/api/workflow-definitions/sys-flow/execute", "{}")).Status.ShouldBe(403);
+        // The run is the press's; the tenant's own workflow behind it stays out of reach, run or not.
+        var row = (await world.StoredAsync("sys-flow")).Split('|')[0];
+        (await world.CallAsync(PressA, "GET", $"/elsa/api/workflow-definitions/by-id/{row}")).Status.ShouldBe(404);
+        (await world.CallAsync(PressA, "POST", "/elsa/api/workflow-definitions/sys-flow/execute", "{}")).Status.ShouldBe(404);
     }
 
     [Fact]
