@@ -3,8 +3,8 @@
 [العربية](content-workflows.ar.md)
 
 The part of the content-type workflows that lives in this module: one engine per tenant, press labels and the press
-filter, the run activities with the questions they ask, and the two default workflows. NewsRoom does not choose or start
-these workflows yet; until it does, they are tried with the [test start](#test-start).
+filter, the run activities with the questions they ask, and the two default workflows. NewsRoom's post workflows
+[choose them](#workflows-chosen-in-newsroom); with an older NewsRoom they are tried with the [test start](#test-start).
 
 It needs a Content whose workflow commands accept the owner's decision on `mark-processed`
 ([Content's workflow runs](https://github.com/soft-square-net/ModularBlazor.Module.Content/blob/main/docs/workflow-runs.md)).
