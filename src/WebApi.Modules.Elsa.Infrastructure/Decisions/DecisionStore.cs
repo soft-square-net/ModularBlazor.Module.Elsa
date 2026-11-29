@@ -1,0 +1,159 @@
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using soft.square.net.WebApi.Contracts.Decisions;
+using soft.square.net.WebApi.Contracts.Messaging;
+using soft.square.net.WebApi.Contracts.WorkItems;
+using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Data;
+
+namespace soft.square.net.WebApi.Modules.Elsa.Infrastructure.Decisions;
+
+/// <summary>
+/// The tenant's decision tasks. Every change goes into the database together with its work-item event (the outbox), so
+/// "My work" never misses one.
+/// </summary>
+public sealed class DecisionStore(WorkflowEventsDbContext db, IIntegrationEvents events, TimeProvider clock)
+{
+    public const string Module = "elsa";
+
+    public Task<DecisionTaskRow?> FindAsync(string id, CancellationToken ct) =>
+        db.Set<DecisionTaskRow>().FirstOrDefaultAsync(t => t.Id == id, ct);
+
+    /// <summary>
+    /// Adds the task unless it is there: an activity that runs again after a crash asks the same question once. Returns
+    /// the stored one.
+    /// </summary>
+    public async Task<DecisionTaskRow> CreateAsync(NewDecisionTask task, CancellationToken ct)
+    {
+        if (await FindAsync(task.Id, ct) is { } existing) return existing;
+
+        var row = new DecisionTaskRow
+        {
+            Id = task.Id,
+            WorkflowInstanceId = task.WorkflowInstanceId,
+            WorkflowDefinitionId = task.WorkflowDefinitionId,
+            ActivityInstanceId = task.ActivityInstanceId,
+            Question = JsonSerializer.Serialize(task.Question, JsonSerializerOptions.Web),
+            AssigneeUserId = task.Assignee.UserId,
+            AssigneeUnitId = task.Assignee.UnitId,
+            AssigneePermission = task.Assignee.Permission,
+            DueAt = task.DueAt?.ToUniversalTime(),
+            CreatedAt = clock.GetUtcNow(),
+            State = DecisionTaskState.Open,
+            Version = 1
+        };
+        db.Add(row);
+        events.PublishWorkItemAssigned(Snapshot(row, task.Question), null);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException)
+        {
+            // Another replica added it meanwhile.
+            db.ChangeTracker.Clear();
+            if (await FindAsync(task.Id, ct) is { } added) return added;
+            throw;
+        }
+
+        return row;
+    }
+
+    /// <summary>Records the answer, unless the task was closed meanwhile: the first one wins.</summary>
+    public Task<bool> AnswerAsync(DecisionTaskRow row, string choice, IReadOnlyDictionary<string, JsonElement> fields,
+        string userId, CancellationToken ct) =>
+        CloseAsync(row, DecisionTaskState.Answered, r =>
+        {
+            r.Choice = choice;
+            r.Fields = fields.Count == 0 ? null : JsonSerializer.Serialize(fields, JsonSerializerOptions.Web);
+            r.AnsweredBy = userId;
+        }, ct);
+
+    /// <summary>Takes back a question nobody answered. False when it was closed already, or is not there.</summary>
+    public async Task<bool> CancelAsync(string id, CancellationToken ct) =>
+        await FindAsync(id, ct) is { } row && await CloseAsync(row, DecisionTaskState.Cancelled, _ => { }, ct);
+
+    /// <summary>Takes back every question of a run that is over. Returns how many.</summary>
+    public async Task<int> CancelRunAsync(string workflowInstanceId, CancellationToken ct)
+    {
+        var open = await db.Set<DecisionTaskRow>().AsNoTracking()
+            .Where(t => t.WorkflowInstanceId == workflowInstanceId && t.State == DecisionTaskState.Open)
+            .Select(t => t.Id)
+            .ToListAsync(ct);
+        var cancelled = 0;
+        foreach (var id in open)
+            if (await CancelAsync(id, ct)) cancelled++;
+        return cancelled;
+    }
+
+    private async Task<bool> CloseAsync(DecisionTaskRow row, DecisionTaskState state, Action<DecisionTaskRow> change,
+        CancellationToken ct)
+    {
+        if (row.State != DecisionTaskState.Open) return false;
+        row.State = state;
+        row.ClosedAt = clock.GetUtcNow();
+        row.Version++;
+        change(row);
+        events.PublishWorkItemStateChanged(Snapshot(row, row.ReadQuestion()), DecisionTasks.OpenState);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+            return true;
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            // Closed by another request first. What was staged here, the event included, is dropped.
+            db.ChangeTracker.Clear();
+            return false;
+        }
+    }
+
+    public async Task MarkDeliveredAsync(string id, CancellationToken ct)
+    {
+        if (await FindAsync(id, ct) is not { DeliveredAt: null } row) return;
+        row.DeliveredAt = clock.GetUtcNow();
+        row.Version++;
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            db.ChangeTracker.Clear(); // marked by another replica
+        }
+    }
+
+    /// <summary>Answers the workflow may not have heard of yet, the oldest first.</summary>
+    public async Task<IReadOnlyList<DecisionTaskRow>> UndeliveredAsync(DateTimeOffset answeredBefore, int take,
+        CancellationToken ct) =>
+        await db.Set<DecisionTaskRow>().AsNoTracking()
+            .Where(t => t.State == DecisionTaskState.Answered && t.DeliveredAt == null && t.ClosedAt < answeredBefore)
+            .OrderBy(t => t.ClosedAt)
+            .Take(take)
+            .ToListAsync(ct);
+
+    /// <summary>
+    /// Open questions old enough to be looked at, a page at a time by id (<paramref name="afterId"/>): many may wait for
+    /// days, and every one gets its turn.
+    /// </summary>
+    public async Task<IReadOnlyList<DecisionTaskRow>> OpenAsync(DateTimeOffset createdBefore, string afterId, int take,
+        CancellationToken ct) =>
+        await db.Set<DecisionTaskRow>().AsNoTracking()
+            .Where(t => t.State == DecisionTaskState.Open && t.CreatedAt < createdBefore && string.Compare(t.Id, afterId) > 0)
+            .OrderBy(t => t.Id)
+            .Take(take)
+            .ToListAsync(ct);
+
+    private static WorkItemSnapshot Snapshot(DecisionTaskRow row, DecisionQuestion question) =>
+        new(new WorkItemRef(Module, DecisionTasks.WorkItemType, row.Id),
+            question.Titles.TryGetValue("en", out var title) ? title : question.Titles.Values.FirstOrDefault() ?? row.Id,
+            row.State switch
+            {
+                DecisionTaskState.Answered => DecisionTasks.AnsweredState,
+                DecisionTaskState.Cancelled => DecisionTasks.CancelledState,
+                _ => DecisionTasks.OpenState
+            },
+            row.Assignee.ToWorkItemAssignee(), row.DueAt, row.AssigneeUnitId)
+        {
+            Sequence = row.Version
+        };
+}

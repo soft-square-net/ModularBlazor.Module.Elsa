@@ -11,6 +11,8 @@ using Elsa.Workflows.Runtime;
 using Elsa.Workflows.Runtime.Filters;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.EntityFrameworkCore;
+using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Data;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
@@ -112,13 +114,20 @@ internal sealed class Replica : IAsyncDisposable
     private readonly ServiceProvider _host;
     private bool _disposed;
 
-    private Replica(ServiceProvider host, ElsaEngine engine)
+    private Replica(ServiceProvider host, ElsaEngine engine, IConfiguration settings)
     {
         _host = host;
         Engine = engine;
+        Settings = settings;
     }
 
     public ElsaEngine Engine { get; }
+
+    /// <summary>The module's container.</summary>
+    public IServiceProvider Host => _host;
+
+    /// <summary>The module's settings; a change is seen by whatever reads them afterwards.</summary>
+    public IConfiguration Settings { get; }
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -148,7 +157,11 @@ internal sealed class Replica : IAsyncDisposable
         host.AddSingleton<IHostEnvironment>(provider => provider.GetRequiredService<IWebHostEnvironment>());
         host.AddSingleton(new DiagnosticListener("tests"));
         host.AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider());
+        host.AddSingleton<IConfiguration>(configuration);
+        host.AddDecisionTables(database);
         var provider = host.BuildServiceProvider();
+        await using (var scope = provider.CreateTenantScope(Tenants.A))
+            await scope.ServiceProvider.GetRequiredService<WorkflowEventsDbContext>().Database.MigrateAsync(Ct);
 
         var engine = new ElsaEngine(provider, configuration, configureElsa, configureServices: services =>
         {
@@ -157,7 +170,7 @@ internal sealed class Replica : IAsyncDisposable
         });
         await engine.StartAsync(Ct);
         await engine.RefreshTenantsAsync(Ct);
-        return new Replica(provider, engine);
+        return new Replica(provider, engine, configuration);
     }
 
     private const string PlatformApiClient = "newsroom-platform";

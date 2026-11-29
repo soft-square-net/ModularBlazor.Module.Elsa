@@ -9,6 +9,8 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="..\..\src\WebApi.Modules.Elsa.Infrastructure\WebApi.Modules.Elsa.Infrastructure.csproj" />
     <PackageReference Include="Testcontainers.PostgreSql" Version="4.17.0" />
+    <!-- Host-shared, like the platform's packages: the module's routes are tested without a host. -->
+    <PackageReference Include="Carter" Version="10.0.0" />
   </ItemGroup>
 
 </Project>
