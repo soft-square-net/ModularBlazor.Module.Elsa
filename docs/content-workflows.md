@@ -79,12 +79,15 @@ The API needs the right for the **whole tenant**, as before: `workflow.view`, `w
 - The filter refuses whatever it does not know: a route that is not in its list is refused for everyone, tenant
   administrators included. What a caller may not read answers `404`; what they may read but not change answers `403`.
 - A press-labelled definition is changed or run only by a holder of that press's right, or of the right for the whole
-  tenant. A `system` definition is read by any press holder and changed or run only with the whole-tenant right.
+  tenant. A `system` definition is changed or run only with the whole-tenant right. A press holder reads (and exports)
+  only the `system` definitions shipped with the module. Every other one, among them each definition without a label,
+  answers `404` for a press. So when the tenant's own `system` workflow runs for a press's post, the press reads the run
+  but not the definition behind it, and a viewer that draws the diagram from the definition has nothing to draw.
 - Web request activities are not registered, so saved definitions that use them no longer run. Check before switching on.
 
 | A press holder with | May, for their own press |
 |---|---|
-| `workflow.view` | read its definitions, the `system` definitions and its runs |
+| `workflow.view` | read its definitions, the shipped `system` definitions and its runs |
 | `workflow.design` | create, change, publish and delete its definitions |
 | `workflow.run` | start its definitions and read its runs |
 

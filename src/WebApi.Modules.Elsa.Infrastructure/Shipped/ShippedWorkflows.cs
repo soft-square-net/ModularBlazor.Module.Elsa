@@ -37,6 +37,15 @@ internal sealed class ShippedWorkflowCatalog
 
     public bool Ships(string definitionId) => All.Any(w => w.DefinitionId == definitionId);
 
+    /// <summary>
+    /// Whether every stored version is a shipped file as the importer wrote it. Stricter than <see cref="Ships"/>: a
+    /// tenant's own definition that already had a shipped id is not one.
+    /// </summary>
+    public bool AreShipped(IReadOnlyList<WorkflowDefinition> versions) =>
+        versions.Count > 0 && versions.All(v =>
+            v.CustomProperties.TryGetValue(ShippedWorkflowImporter.ChecksumProperty, out var stored) &&
+            All.Any(w => w.DefinitionId == v.DefinitionId && w.Version == v.Version && w.Checksum == stored?.ToString()));
+
     private static IReadOnlyList<ShippedWorkflow> Load(string? folder)
     {
         var files = string.IsNullOrWhiteSpace(folder)

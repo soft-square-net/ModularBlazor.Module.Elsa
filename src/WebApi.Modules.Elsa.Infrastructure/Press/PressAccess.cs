@@ -16,8 +16,12 @@ internal sealed record PressScope(bool Tenant, IReadOnlySet<string> Presses)
                 .Select(s => s[PressPrefix.Length..]).ToHashSet(StringComparer.Ordinal));
     }
 
-    /// <summary>May read something of this label: a system default is for everyone who holds the permission for a press.</summary>
-    public bool CanRead(string label) => Tenant || (label == PressLabel.System ? Presses.Count > 0 : Presses.Contains(label));
+    /// <summary>
+    /// May read a definition of this label. Of the <c>system</c> ones, a press's right reaches only those shipped with the
+    /// module: the others, among them every definition without a label, are the tenant's own.
+    /// </summary>
+    public bool CanRead(string label, bool shippedDefault) =>
+        Tenant || (label == PressLabel.System ? shippedDefault && Presses.Count > 0 : Presses.Contains(label));
 
     /// <summary>May change or run something of this label: a system default is for tenant-wide holders only.</summary>
     public bool CanChange(string label) => Tenant || (label != PressLabel.System && Presses.Contains(label));
