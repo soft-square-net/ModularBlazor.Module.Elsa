@@ -17,6 +17,9 @@ internal static class ActivityLog
     public static void LogRefusedDeskStep(this ILogger logger, string step, int postId, int status, string reason) =>
         logger.LogWarning("Content refused to {Step} post {PostId} ({Status}): {Reason}", step, postId, status, reason);
 
+    public static void LogWaitsToBind(this ILogger logger, int postId, int status, string reason) =>
+        logger.LogWarning("Content did not bind post {PostId} to its run yet ({Status}): {Reason}", postId, status, reason);
+
     public static void LogNobodyToTell(this ILogger logger, string instanceId) =>
         logger.LogWarning("Workflow instance {InstanceId} missed a deadline and found nobody to tell.", instanceId);
 }

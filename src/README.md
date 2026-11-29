@@ -2,6 +2,10 @@
 
 `WebApi.Modules.Elsa.Infrastructure` is a custom runtime package. It is not referenced by the WebApi host and can be omitted from deployments that do not use newsroom automation.
 
+**Content workflows** (one engine per tenant, press labels and the press filter, run activities and their questions,
+the default run workflows): [docs/content-workflows.md](../docs/content-workflows.md),
+[العربية](../docs/content-workflows.ar.md).
+
 ## Deployment modes
 
 - **Single process/pool:** activate `elsa`, `content`, and `shifts` in the same API pool. The newsroom workflows call the other modules' APIs through the gateway.
@@ -305,12 +309,15 @@ A `DeskReview` no longer transfers a review whose shift ended; Content returns i
 
 - **Own container.** A runtime module's service container has no keyed services, and Elsa registers some. `ElsaEngine` therefore builds Elsa in its own container. The host lends it logging, the environment, data protection and the tenant directory. The engine starts Elsa's hosted services and runs Elsa's request pipeline. Register activities, workflows and their dependencies in `ElsaEngine.AddElsa`, not in `ElsaModule.ConfigureServices`.
 - **Tenants.** A request runs in Elsa as the tenant the platform resolved, and Elsa filters definitions, instances and bookmarks by it. A request without a tenant is refused. **Code outside a request must go through `ElsaEngine.RunInTenantAsync`**, which refuses an empty, unknown or inactive tenant and runs the work with that tenant in a scope of the engine's container. Without that, Elsa raises no error: it stores and runs the instance under an empty tenant id, where no tenant sees it.
-- **One database for all tenants** (`ConnectionStrings:elsa`, schema `elsa`), PostgreSQL only. Elsa's definition ids are unique across tenants: creating, through the API, a definition with an id another tenant uses answers `500` and changes nothing. Let Elsa generate ids, or make them unique. Workflows registered in code are different: every tenant runs them under the same id, with its own instances.
+- **One database for all tenants** by default (`ConnectionStrings:elsa`, schema `elsa`), PostgreSQL only; or [one engine per tenant](../docs/content-workflows.md#one-engine-per-tenant). Elsa's definition ids are unique across tenants: creating, through the API, a definition with an id another tenant uses answers `500` and changes nothing. Let Elsa generate ids, or make them unique. Workflows registered in code are different: every tenant runs them under the same id, with its own instances.
 - **Timers.** `Elsa.Scheduling` provides `Delay`, `Timer` and the other scheduled activities. Elsa keeps timers in memory; the engine cancels them when it stops, and the timer sweep (see [Newsroom workflows](#newsroom-workflows)) resumes overdue delays that no replica holds.
 
 ## API permissions
 
 The API is at `/api/elsa/elsa/api/...`, HTTP workflow triggers at `/api/elsa/workflows/...`. An anonymous request gets `401`. The caller needs a platform grant in the request's tenant, **tenant-wide** (or through a platform role); behind that check, Elsa's own permission checks all pass. A grant for one scope, such as a press or a category, opens nothing: Elsa's API cannot limit a call to it.
+
+That is the rule while `Elsa:PressFilter` is off, as it is by default. With it on, holders of a workflow right for a press
+get in too, limited to their press: [press labels and the press filter](../docs/content-workflows.md#press-labels-and-the-press-filter).
 
 | Request | Permission |
 |---|---|

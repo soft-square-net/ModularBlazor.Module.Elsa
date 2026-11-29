@@ -16,6 +16,9 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Newsroom.Events;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Newsroom.Platform;
+using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Newsroom.Run;
+using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Press;
+using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Runs;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Newsroom.Workflows;
 
 namespace soft.square.net.WebApi.Modules.Elsa.Infrastructure.Newsroom.Runtime;
@@ -53,6 +56,13 @@ public interface IContentWorkflows
 {
     /// <summary>Starts the content's sub-workflow unless it exists. Safe to call again.</summary>
     Task EnsureStartedAsync(ContentWork work, CancellationToken ct);
+
+    /// <summary>
+    /// Starts the workflow of one content of a post's run unless it exists, bound to the same run and press. Returns its
+    /// instance id. Safe to call again.
+    /// </summary>
+    Task<string> EnsureContentRunAsync(RunBindingRow parent, Guid contentId, string contentKind, string definitionId,
+        CancellationToken ct);
 }
 
 /// <summary>
@@ -72,6 +82,10 @@ internal sealed class NewsroomWorkflows(
     IDistributedLockProvider locks,
     ITenantAccessor tenant,
     IServiceScopeFactory scopes,
+    IRunBindings runs,
+    ContentModuleApi content,
+    ElsaPressDefinitions pressDefinitions,
+    TimeProvider clock,
     ILogger<NewsroomWorkflows> logger) : IContentWorkflows
 {
     private static readonly TimeSpan LockTimeout = TimeSpan.FromMinutes(2);
@@ -125,7 +139,63 @@ internal sealed class NewsroomWorkflows(
         };
         if (project.PostKind is { } kind) input[ProjectInput.PostKind] = kind;
 
-        await StartAsync(id, choice, project.ProjectId, input, parentId: null, ct);
+        await StartAsync(id, choice, project.ProjectId, input, parentId: null,
+            new RunSubject(project.ProjectId, project.PostId, project.SectionId), ct);
+        return id;
+    }
+
+    /// <summary>
+    /// Starts a run workflow for a post without an approval event (the test start). Returns the instance id, or null when
+    /// the project already has a workflow or is over.
+    /// </summary>
+    public async Task<string?> StartRunAsync(RunSubject subject, string definitionId, CancellationToken ct)
+    {
+        var id = InstanceId(tenant.TenantId!, subject.ProjectId);
+        await using var handle = await LockAsync(id, ct);
+        if (await FindAsync(id, ct) is not null) return null;
+
+        var current = await projects.GetAsync(subject.ProjectId, ct)
+            ?? throw new RunRefusedException($"NewsRoom does not know project {subject.ProjectId}.");
+        if (ProjectStates.Is(current.State, ProjectStates.Killed) || ProjectStates.Is(current.State, ProjectStates.Published))
+            return null;
+        if (current.PostId is { } of && of != subject.PostId)
+            throw new RunRefusedException($"Project {subject.ProjectId} is not about post {subject.PostId}.");
+
+        var input = new Dictionary<string, object>
+        {
+            [ProjectInput.ProjectId] = subject.ProjectId.ToString("D"),
+            [ProjectInput.PostId] = subject.PostId.ToString(CultureInfo.InvariantCulture),
+            [ProjectInput.UnitId] = subject.SectionId.ToString("D")
+        };
+        await StartAsync(id, new WorkflowChoice(definitionId), subject.ProjectId, input, parentId: null, subject, ct,
+            requireRun: true);
+        return id;
+    }
+
+    /// <inheritdoc />
+    public async Task<string> EnsureContentRunAsync(RunBindingRow parent, Guid contentId, string contentKind,
+        string definitionId, CancellationToken ct)
+    {
+        var id = InstanceId(tenant.TenantId!, parent.ProjectId, contentId);
+        if (await FindAsync(id, ct) is not null) return id;
+
+        await using var handle = await LockAsync(id, ct);
+        if (await FindAsync(id, ct) is not null) return id;
+
+        var input = new Dictionary<string, object>
+        {
+            [ProjectInput.ProjectId] = parent.ProjectId.ToString("D"),
+            [ProjectInput.PostId] = parent.PostId.ToString(CultureInfo.InvariantCulture),
+            [ProjectInput.UnitId] = parent.SectionId.ToString("D"),
+            [ProjectInput.ContentId] = contentId.ToString("D"),
+            [ProjectInput.ContentKind] = contentKind
+        };
+
+        await using var scope = scopes.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<NewsroomWorkflows>().StartAsync(
+            id, new WorkflowChoice(definitionId), parent.ProjectId, input, parent.InstanceId,
+            new RunSubject(parent.ProjectId, parent.PostId, parent.SectionId, parent.EndsAt), ct,
+            requireRun: true, parent: parent, contentId: contentId);
         return id;
     }
 
@@ -158,19 +228,27 @@ internal sealed class NewsroomWorkflows(
         // In a scope of its own: the parent's run is still going on in this one.
         await using var scope = scopes.CreateAsyncScope();
         await scope.ServiceProvider.GetRequiredService<NewsroomWorkflows>()
-            .StartAsync(id, choice, work.ProjectId, input, work.ParentInstanceId, ct);
+            .StartAsync(id, choice, work.ProjectId, input, work.ParentInstanceId, subject: null, ct);
     }
 
     private async Task StartAsync(
         string id, WorkflowChoice choice, Guid projectId, Dictionary<string, object> input, string? parentId,
-        CancellationToken ct)
+        RunSubject? subject, CancellationToken ct, bool requireRun = false, RunBindingRow? parent = null,
+        Guid? contentId = null)
     {
         var version = choice.Version is { } number ? VersionOptions.SpecificVersion(number) : VersionOptions.Published;
         var handle = WorkflowDefinitionHandle.ByDefinitionId(choice.DefinitionId, version);
-        if (await definitions.FindWorkflowGraphAsync(handle, ct) is null)
+        if (await definitions.FindWorkflowGraphAsync(handle, ct) is not { } graph)
             throw new PlatformUnavailableException(
                 $"Workflow '{choice.DefinitionId}' ({(choice.Version is { } v ? $"version {v}" : "published")}) is bound " +
                 "but this tenant has no such definition.");
+
+        if (RunWorkflows.IsRunWorkflow(graph))
+            await BindAsync(id, handle, subject
+                ?? throw new RunRefusedException($"Workflow '{choice.DefinitionId}' runs for a post's run only."),
+                parent, contentId, ct);
+        else if (requireRun)
+            throw new RunRefusedException($"Workflow '{choice.DefinitionId}' is not a post run's workflow.");
 
         var client = await runtime.CreateClientAsync(id, ct);
         var response = await client.CreateAndRunInstanceAsync(new CreateAndRunWorkflowInstanceRequest
@@ -187,6 +265,47 @@ internal sealed class NewsroomWorkflows(
 
         logger.LogInformation("Started workflow {DefinitionId} as {InstanceId} for project {ProjectId}: {Status}.",
             choice.DefinitionId, id, projectId, response.SubStatus);
+    }
+
+    /// <summary>
+    /// Checks that the workflow may run for the post's press, and writes down what the run works on. The press comes
+    /// from Content; the checks are those of saving and publishing, repeated for what is about to run.
+    /// </summary>
+    private async Task BindAsync(string instanceId, WorkflowDefinitionHandle handle, RunSubject subject,
+        RunBindingRow? parent, Guid? contentId, CancellationToken ct)
+    {
+        var definition = await definitions.FindWorkflowDefinitionAsync(handle, ct)
+            ?? throw new RunRefusedException($"Workflow '{handle.DefinitionId}' has no stored definition.");
+        var press = parent?.PressId;
+        if (press is null)
+        {
+            var post = await content.PostAsync(subject.PostId, ct)
+                ?? throw new PlatformUnavailableException($"Content does not serve post {subject.PostId}.");
+            press = post.PressId is { Length: > 0 } of
+                ? of
+                : throw new RunRefusedException($"Post {subject.PostId} has no press.");
+        }
+
+        var label = ElsaPressDefinitions.LabelOf(definition);
+        if (label != PressLabel.System && !string.Equals(label, press, StringComparison.Ordinal))
+            throw new RunRefusedException(
+                $"Workflow '{definition.DefinitionId}' belongs to press '{label}'; the post is of press '{press}'.");
+        if (await pressDefinitions.RefusedAsync(definition.StringData, label != PressLabel.System, ct) is { } why)
+            throw new RunRefusedException(why);
+
+        await runs.InStoreAsync(tenant.TenantId!, (store, token) => store.AddAsync(new RunBindingRow
+        {
+            InstanceId = instanceId,
+            RootInstanceId = parent?.RootInstanceId ?? instanceId,
+            ProjectId = subject.ProjectId,
+            PostId = subject.PostId,
+            PressId = press,
+            SectionId = subject.SectionId,
+            ContentId = contentId,
+            DefinitionId = definition.DefinitionId,
+            EndsAt = subject.EndsAt,
+            CreatedAt = clock.GetUtcNow()
+        }, token), ct);
     }
 
     /// <summary>Wakes every activity of the tenant that waits on the subject. Returns how many runs it made.</summary>

@@ -69,7 +69,10 @@ internal sealed class PlatformApi(
     /// Sends one request. 401, 403, 408, 429 and 5xx, and no answer at all, are
     /// <see cref="PlatformUnavailableException"/>; every other status is the caller's to interpret.
     /// </summary>
-    public async Task<PlatformAnswer> SendAsync(HttpMethod method, string path, object? body, CancellationToken ct)
+    /// <param name="refusalIsAnswer">403 is the answer about this request (a person's right, say), not about the
+    /// service: it is returned.</param>
+    public async Task<PlatformAnswer> SendAsync(HttpMethod method, string path, object? body, CancellationToken ct,
+        bool refusalIsAnswer = false)
     {
         var tenantId = tenant.TenantId;
         if (string.IsNullOrWhiteSpace(tenantId))
@@ -86,8 +89,9 @@ internal sealed class PlatformApi(
             using var response = await client.SendAsync(request, ct);
             var text = await response.Content.ReadAsStringAsync(ct);
             var status = response.StatusCode;
-            if (status is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.RequestTimeout
-                    or HttpStatusCode.TooManyRequests || (int)status >= 500)
+            if (status is HttpStatusCode.Unauthorized or HttpStatusCode.RequestTimeout
+                    or HttpStatusCode.TooManyRequests || (int)status >= 500 ||
+                (status == HttpStatusCode.Forbidden && !refusalIsAnswer))
                 throw new PlatformUnavailableException($"{method} {path} answered {(int)status} in tenant {tenantId}.");
             return new PlatformAnswer(status, text);
         }

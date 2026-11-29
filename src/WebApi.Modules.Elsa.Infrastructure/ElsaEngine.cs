@@ -19,6 +19,9 @@ using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Newsroom;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Newsroom.DryRun;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Newsroom.Runtime;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Newsroom.Workflows;
+using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Newsroom.Run;
+using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Press;
+using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Shipped;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting;
@@ -26,6 +29,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using soft.square.net.WebApi.Contracts.Tenancy;
@@ -42,7 +46,7 @@ namespace soft.square.net.WebApi.Modules.Elsa.Infrastructure;
 /// filters every definition, instance and bookmark by it. Elsa resolves no tenant of its own.
 /// </para>
 /// </summary>
-internal sealed class ElsaEngine : IAsyncDisposable
+internal sealed class ElsaEngine : IElsaRunner, IAsyncDisposable
 {
     private readonly ServiceProvider _services;
     private readonly RequestDelegate _pipeline;
@@ -53,19 +57,37 @@ internal sealed class ElsaEngine : IAsyncDisposable
     /// <param name="configureElsa">Adds to Elsa's setup; for tests.</param>
     /// <param name="configureServices">Replaces services of the engine's container; for tests.</param>
     public ElsaEngine(IServiceProvider host, IConfiguration settings,
-        Action<IModule>? configureElsa = null, Action<IServiceCollection>? configureServices = null)
+        Action<IModule>? configureElsa = null, Action<IServiceCollection>? configureServices = null,
+        ElsaTenantDatabase? database = null)
     {
         using var context = InModuleLoadContext();
         var services = new ServiceCollection();
         BorrowHostServices(services, host);
+        // An engine of one tenant's database knows that tenant only: Elsa's background work, and every use of this
+        // engine, are refused for any other.
+        if (database is not null)
+            services.Replace(ServiceDescriptor.Singleton<ITenantDirectory>(
+                new OneTenantDirectory(host.GetRequiredService<ITenantDirectory>(), database.TenantId)));
         services.AddSingleton(settings); // allowlisted module configuration only; never the host configuration root
-        AddElsa(services, settings, configureElsa);
+        AddElsa(services, settings, configureElsa, database?.ConnectionString);
         services.AddNewsroom(host);
+        services.AddSingleton<ShippedWorkflowCatalog>();
+        services.AddScoped<ShippedWorkflowImporter>();
         services.AddDecisions(host);
         configureServices?.Invoke(services);
         _services = services.BuildServiceProvider();
-        _pipeline = BuildPipeline(_services);
+        _pipeline = BuildPipeline(_services, PressFiltered(settings));
     }
+
+    private static bool PressFiltered(IConfiguration settings) => settings.GetValue(ElsaPressFilter.Setting, false);
+
+    /// <summary>Puts the workflows that ship with the module into the tenant, where it does not have them yet.</summary>
+    public Task ImportShippedAsync(string tenantId, CancellationToken ct) =>
+        RunInTenantAsync(tenantId, async (services, token) =>
+        {
+            await services.GetRequiredService<ShippedWorkflowImporter>().ImportAsync(token);
+            return true;
+        }, ct);
 
     /// <summary>
     /// The engine's own container. Work outside a request goes through <see cref="RunInTenantAsync{T}"/>.
@@ -120,9 +142,10 @@ internal sealed class ElsaEngine : IAsyncDisposable
         }
     }
 
-    private static void AddElsa(IServiceCollection services, IConfiguration settings, Action<IModule>? configure)
+    private static void AddElsa(IServiceCollection services, IConfiguration settings, Action<IModule>? configure,
+        string? tenantConnection)
     {
-        var connection = settings.GetConnectionString("elsa")
+        var connection = tenantConnection ?? settings.GetConnectionString("elsa")
             ?? throw new InvalidOperationException("The host must provide ConnectionStrings:elsa from a secret provider.");
         var databaseOptions = new ElsaDbContextOptions { SchemaName = settings["Elsa:Schema"] ?? "elsa" };
         var runMigrations = settings.GetValue("Elsa:RunMigrations", true);
@@ -153,7 +176,9 @@ internal sealed class ElsaEngine : IAsyncDisposable
             elsa.UseScheduling(); // delays and deadlines
             elsa.UseTenants();
             elsa.UseWorkflowsApi();
-            elsa.UseHttp();
+            // With the press filter, workflows may not call web addresses or be called at one: without Elsa's HTTP
+            // feature this engine has none of those activities.
+            if (!PressFiltered(settings)) elsa.UseHttp();
             elsa.AddActivitiesFrom<ElsaEngine>();
             DefaultWorkflows.Register(elsa);
             configure?.Invoke(elsa);
@@ -165,18 +190,20 @@ internal sealed class ElsaEngine : IAsyncDisposable
         services.AddSingleton<ITenantsProvider, ElsaPlatformTenantsProvider>();
     }
 
-    private static RequestDelegate BuildPipeline(IServiceProvider services)
+    private static RequestDelegate BuildPipeline(IServiceProvider services, bool pressFilter)
     {
         var app = new ApplicationBuilder(services);
         app.UseRouting();
         app.UseMiddleware<ElsaViewerGate>(); // a run viewer's token reads, whatever its user may do
         app.UseAuthorization();
-        app.UseWorkflows(); // HTTP workflow triggers, under /workflows
+        if (pressFilter) app.UseMiddleware<ElsaPressFilter>(); // refuses by default, by the route that would run
+        else app.UseWorkflows(); // HTTP workflow triggers, under /workflows
         // The API, under /elsa/api. Not UseWorkflowsApi: it needs a builder that is also the route builder.
         app.UseEndpoints(endpoints =>
         {
             endpoints.MapWorkflowsApi();
             DryRunEndpoint.Map(endpoints);
+            TestStartEndpoint.Map(endpoints);
         });
         return app.Build();
     }
@@ -239,7 +266,8 @@ internal sealed class ElsaEngine : IAsyncDisposable
         }
 
         // Without a tenant Elsa would read and write its default tenant's data, so there is no request without one.
-        if (context.RequestServices.GetService<ITenantContext>()?.Tenant is not { } tenant)
+        if (context.RequestServices.GetService<ITenantContext>()?.Tenant is not { } tenant ||
+            _services.GetRequiredService<ITenantDirectory>().Find(tenant.Id) is not { IsActive: true })
         {
             context.Response.StatusCode = StatusCodes.Status400BadRequest;
             return;
@@ -292,7 +320,11 @@ internal sealed class ElsaEngineService(ElsaEngine engine) : IHostedService
 /// <summary>The host runs this for every active tenant, and again for one added or re-activated later.</summary>
 internal sealed class ElsaTenantInitializer(ElsaEngine engine) : ITenantInitializer
 {
-    public Task InitializeAsync(TenantInfo tenant, CancellationToken ct) => engine.RefreshTenantsAsync(ct);
+    public async Task InitializeAsync(TenantInfo tenant, CancellationToken ct)
+    {
+        await engine.RefreshTenantsAsync(ct);
+        await engine.ImportShippedAsync(tenant.Id, ct);
+    }
 }
 
 /// <summary>Elsa's background services enumerate active tenants from the platform's single tenant directory.</summary>

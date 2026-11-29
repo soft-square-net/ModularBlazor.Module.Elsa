@@ -1,0 +1,199 @@
+# Content workflows on Elsa
+
+[العربية](content-workflows.ar.md)
+
+The part of the content-type workflows that lives in this module: one engine per tenant, press labels and the press
+filter, the run activities with the questions they ask, and the two default workflows. NewsRoom does not choose or start
+these workflows yet; until it does, they are tried with the [test start](#test-start).
+
+It needs a Content whose workflow commands accept the owner's decision on `mark-processed`
+([Content's workflow runs](https://github.com/soft-square-net/ModularBlazor.Module.Content/blob/main/docs/workflow-runs.md)).
+Upgrade Content first. Content's per-tenant workflow switch stays **off** until every part of the plan is installed.
+
+## Settings
+
+| Module setting | Default | On |
+|---|---|---|
+| `Elsa:PerTenantDatabases` | `false` | each tenant's workflows are in the `elsa` schema of that tenant's own database, with an engine each |
+| `Elsa:PressFilter` | `false` | Elsa's API is checked by the press of each workflow and run, and web request activities are gone |
+| `Elsa:Newsroom:TestStart` | `false` | a post run can be started by hand |
+
+All three are off by default. In every mode each tenant gets the two default workflows, and the run activities follow
+the rules below.
+
+## One engine per tenant
+
+- PostgreSQL tenant databases only. For a tenant on another database server the engine logs an error when the tenant is
+  initialized, and every Elsa request of that tenant answers `503` with the reason. Other tenants are not affected.
+- Every engine has its own container, caches, scheduler and lock provider. It starts when the host initializes its
+  tenant (or at first use) and migrates that database under a lock, so replicas may start together. It stops when the
+  tenant is suspended or removed, or its database changes.
+- `ConnectionStrings:elsa` is not used.
+
+### Moving from the central database
+
+**Nothing is moved for you.** Definitions, instances, journals and timers in the central `elsa` database stay there.
+Authored definitions can be exported and imported; instances cannot be taken along, so they must end first.
+
+1. Back up the central database and every tenant database.
+2. Stop new work: approve no more proposals in NewsRoom, in any tenant, until step 7.
+3. Drain: in each tenant list the instances that are not finished. Let them finish, or cancel them in Studio and complete
+   their posts by hand in Content. A cancelled run takes its open questions back. Do not go on while one is left: after the
+   switch nothing resumes it.
+4. In each tenant, export every definition the tenant authored (Studio, or `bulk-actions/export/workflow-definitions`).
+   The default workflows and the ones written in code need no export.
+5. Stop **all** replicas of the workflow pool. Do not roll the change out one replica at a time: replicas in the two
+   modes would both take the tenant's events.
+6. Set `Elsa:PerTenantDatabases` to `true` on every replica and start them. Check the log for
+   `Started the workflow engine of tenant …` for each tenant, and for no error about a tenant's database.
+7. Import the exported definitions into their tenants, publish them, check NewsRoom's bindings against them, and approve
+   proposals again.
+
+Keep the central database until the tenants are checked. To go back, drain again the same way, stop all replicas and set
+the setting to `false`: what was created after the switch stays in the tenant databases and is not seen centrally.
+
+## Press labels and the press filter
+
+Every definition has a label: a press id, or `system` (also when it has none). A definition keeps the label it was made
+with. Every run has its own press too: the press of its post, which the engine reads from Content when it starts the run
+and stores with it. A run's label is its press, else its definition's label. So a run of a `system` workflow for a post
+of press A is press A's run.
+
+A post run starts only with a `system` definition or one of the post's own press. A content run takes its parent's press.
+
+### Filter off (the default)
+
+The API needs the right for the **whole tenant**, as before: `workflow.view`, `workflow.design` or `workflow.run`
+([API permissions](../src/README.md#api-permissions)). A grant for one press opens nothing.
+
+### Filter on
+
+- Whoever holds the needed right for the whole tenant passes as before. Reading runs (the instance list, one instance,
+  its journal, variables and execution state, and activity executions with their report and summaries; not exports) takes
+  `workflow.view` **or** `workflow.run`.
+- Whoever holds a workflow right for a press only passes with every whole-tenant right set aside for that call, and the
+  filter limits it to those presses. A grant for a category or a section opens nothing.
+- The filter refuses whatever it does not know: a route that is not in its list is refused for everyone, tenant
+  administrators included. What a caller may not read answers `404`; what they may read but not change answers `403`.
+- A press-labelled definition is changed or run only by a holder of that press's right, or of the right for the whole
+  tenant. A `system` definition is read by any press holder and changed or run only with the whole-tenant right.
+- Web request activities are not registered, so saved definitions that use them no longer run. Check before switching on.
+
+| A press holder with | May, for their own press |
+|---|---|
+| `workflow.view` | read its definitions, the `system` definitions and its runs |
+| `workflow.design` | create, change, publish and delete its definitions |
+| `workflow.run` | start its definitions and read its runs |
+
+### Who gains and who loses
+
+With the filter **off** nobody gains or loses a right in Elsa's API.
+
+With the filter **on**:
+
+- Whole-tenant `workflow.view` holders also read runs: the instance list, instances, journals, variables and execution
+  state (these needed `workflow.run`), and the activity execution report (it needed `workflow.design`).
+- Whole-tenant `workflow.run` holders also read activity executions, their summaries and report (these needed
+  `workflow.view` or `workflow.design`).
+- Holders of a workflow right for a press gain the access in the table above; before, they had none.
+- A call also needs the right that fits the route itself: a holder of `workflow.design` alone can no longer export a
+  definition, which also needs `workflow.view`.
+- Someone who lacks the needed right for the whole tenant but holds some workflow right for a press is treated as a
+  press holder for that call: their other whole-tenant rights do not count in it.
+
+### What a press's author may use
+
+Someone who changes a workflow with a press's right may use only these activities. The check runs on save, on publish
+and revert, and before a run (execute, dispatch):
+
+- Run activities: `RunFilePost`, `RunProduceContents`, `RunContentTask`, `RunAssignReviewer`, `RunPublishWhenDue`,
+  `RunReleaseLocks`, `RunNotifyWriter`.
+- Run questions: `AskToHandIn`, `AskToReview`, `AskToHandOver`, `AskToPublish`, `AskToTakeDown`.
+- Elsa's flow and timing steps: `Workflow`, `Flowchart`, `Sequence`, `StateMachine`, `Parallel`, `Fork`, `FlowFork`,
+  `FlowJoin`, `FlowNode`, `FlowDecision`, `FlowSwitch`, `If`, `Switch`, `For`, `ForEach`, `ParallelForEach`, `While`,
+  `Break`, `Start`, `End`, `Finish`, `Complete`, `Fault`, `SetName`, `SetOutput`, `SetVariable`, `Correlate`,
+  `WriteLine`, `Event`, `Delay`, `StartAt`, `Timer`, `Cron`.
+
+Everything else is refused, among it: the generic **Ask user** (its author writes the question and picks who is asked),
+the older newsroom activities (their inputs name the post they act on), starting other workflows, publishing events and
+tasks. Web request activities are refused for every author while the filter is on.
+
+## Runs and their activities
+
+A **run** is the engine's record that a workflow instance works on one post of one press in one tenant. It is written
+when the engine starts the instance, never from a request or an input. A workflow with a run activity is a run workflow.
+
+- A run activity takes no post, content, press or run id. It uses the run record of the instance it is in, and works only
+  when that record belongs to the same tenant and the same definition. Without one it fails. A forged or copied instance
+  id gets nothing.
+- In a run, the older newsroom activities fail: their inputs would name any post.
+- Content is changed only through its workflow commands, and Content checks them again: the run bound to the post, the
+  press, the version, and the right of the person who decided.
+
+| Activity | What it does | Outcomes |
+|---|---|---|
+| File the post | binds the post to the run and files it in the project's Section; sends the project back to moderation when the Section does not serve its categories | `Filed`, `NeedsModeration`, `ProjectEnded` |
+| Produce the contents | runs a content workflow for each content; waits for the required ones, those added later included, not for optional ones; a failed or cancelled content run is shown to the unit's managers and leads | `Produced`, `ProjectEnded` |
+| Content task | files one content, gives it to someone on shift, passes it on when that shift ends, reminds when it is late; shows that it is waiting while someone else locks it | `HandedIn`, `ProjectEnded` |
+| Assign a reviewer | gives the processed post to the least loaded reviewer on shift; takes a review from nobody | `Assigned`, `Moved`, `ProjectEnded` |
+| Publish when due | publishes a scheduled post at its time, with the right of whoever scheduled it | `Published`, `BackToDesk`, `ProjectEnded` |
+| Release the run's locks | releases them | `Done` |
+| Tell the writer | a live notification | `Done` |
+
+### Questions
+
+Asking a person and doing what they answered are **one** activity. The engine writes the question in English and Arabic,
+picks who is asked, and stores with the task what the answer allows: its kind, the post, the press, the run, and for a
+hand-over the new reviewer. A workflow's author places the question and sets its two escalation timers (`LeadAfter`,
+`ManagerAfter`); they cannot change its words, who is asked or what the answer does.
+
+| Question | Asked | Choices | The command |
+|---|---|---|---|
+| Ask the writer to hand in | the post's owner | Hand in | `mark-processed` |
+| Ask the reviewer | the post's reviewer | Approve; Send back | `set-state` |
+| Ask to hand over the review | holders of `content.transfer` on shift in the post's unit | Hand over; Keep | `assign` to the reviewer named in the question |
+| Ask to publish | holders of `content.publish` on shift | Publish now; Schedule; Send back | `publish`, `schedule` or `set-state` |
+| Ask to take down | holders of `content.publish` on shift | Take down, now or at a time; Keep it published | `unpublish` |
+
+- An answer is used **once**: its command carries the task's id, which Content takes only once.
+- It is about the post as the person saw it when they opened the question. If the post changed since, Content refuses and
+  the person is asked again. Any other refusal ends the activity with `Refused` and its reason.
+- Answering grants nothing: Content checks that the person may do it when the command arrives.
+- A role question reaches people through their **shift** roles. A standing grant alone does not put someone on shift.
+- If nobody is on shift, the unit's manager is told at once. A late question is reported to its holder when it is due,
+  to the shift's leads after `LeadAfter` (default 1 hour) and to the manager after `ManagerAfter` (default 4 hours).
+  Nothing is reassigned, cancelled or published for being late.
+- Due times come from Content's processing times (section, else press, else the system default), and are never later
+  than the end of the whole post when the run was started with one.
+- If Elsa is down, nothing changes in Content. A restarted engine continues where it stopped.
+
+## Default workflows
+
+| Definition | Does |
+|---|---|
+| `newsroom-run-post` ("Newsroom post (decisions)") | file → produce → hand in → assign → review → publish; publish due posts; take down; release locks; tell the writer |
+| `newsroom-run-content` ("Newsroom content task (run)") | one content task |
+
+They ship as JSON files, are imported into each tenant and are read-only. A released version never changes: a change is
+a new version beside it, and running instances stay on theirs. To make your own, copy one in Studio and change the copy.
+The workflows written in code (`newsroom-post`, `newsroom-content`) stay registered and are not changed.
+
+### Taking a published post down later
+
+Choose **Publish now** in the publish question and tick *Ask about taking it down later*. The run then asks a holder of
+`content.publish`, who may take it down now, or give a time. At that time the run sends `unpublish` as that person, and
+Content checks their right then. Only the publication the question was about is taken down: if the post was published
+again meanwhile, nothing happens. A post published by **Schedule** is not asked about; take it down by hand in Content.
+
+## Test start
+
+With `Elsa:Newsroom:TestStart` on:
+
+```
+POST /api/elsa/newsroom/test-start
+{ "projectId": "…", "postId": 12, "sectionId": "…", "definitionId": "newsroom-run-post", "endsAt": "2030-01-01T12:00:00Z" }
+```
+
+It needs `workflow.design` for the whole tenant. `definitionId` and `endsAt` are optional. The project must be approved,
+not over, and be about that post. The press comes from Content. `409` says why a run did not start; with the setting off
+the route answers `404`. Do not leave it on in production.

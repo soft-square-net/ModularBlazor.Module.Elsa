@@ -32,6 +32,11 @@ internal sealed class FakePost
     /// <summary>The actions of the post's history, oldest first.</summary>
     public List<string> History { get; } = [];
 
+    public string PressId { get; set; } = "a";
+    public string Title { get; set; } = "A story";
+    public string? RunId { get; set; }
+    public DateTimeOffset? PublishedAt { get; set; }
+
     /// <summary>The post's contents: the content's id and whether the post requires it.</summary>
     public List<(Guid ContentId, bool Required)> Attached { get; } = [];
 }
@@ -44,6 +49,7 @@ internal sealed class FakeContent
     public int Version { get; set; } = 1;
     public string Stage { get; set; } = "in-progress";
     public string? AssigneeId { get; set; }
+    public int? AcceptedRevision { get; set; }
 }
 
 internal sealed class FakeShift
@@ -91,6 +97,15 @@ internal sealed class FakePlatform : HttpMessageHandler
     public ConcurrentQueue<string> Calls { get; } = new();
 
     public volatile bool Down;
+
+    /// <summary>The workflow commands Content carried out, in order.</summary>
+    public ConcurrentQueue<WorkflowCommandBody> Commands { get; } = new();
+
+    /// <summary>People whose decisions Content refuses: they lack the right now.</summary>
+    public HashSet<string> RefusedDeciders { get; } = [];
+
+    public List<UnitMember> Members { get; } = [];
+    public int ProcessingMinutes { get; set; } = 60;
     public string? PublishRefusal;
 
     /// <summary>How many unschedule calls find the post changed since it was read.</summary>
@@ -126,7 +141,8 @@ internal sealed class FakePlatform : HttpMessageHandler
     // Content publishes its own due posts; the fake does so before it answers.
     private void PublishDuePosts()
     {
-        foreach (var due in Posts.Values.Where(p => p.State == "Scheduled" && p.ScheduledFor <= DateTimeOffset.UtcNow))
+        foreach (var due in Posts.Values.Where(p =>
+                     p.RunId is null && p.State == "Scheduled" && p.ScheduledFor <= DateTimeOffset.UtcNow))
         {
             due.State = "Published";
             due.Version++;
@@ -175,6 +191,12 @@ internal sealed class FakePlatform : HttpMessageHandler
                 target.State = body.GetProperty("state").GetString()!;
                 return Json(target);
             }
+
+            case ("POST", ["api", "content", "posts", var id, "workflow", "commands"]):
+                return Command(Posts[int.Parse(id)], body.Deserialize<WorkflowCommandBody>(JsonSerializerOptions.Web)!);
+
+            case ("GET", ["api", "content", "processing-times", "resolve"]):
+                return Json(new { pressId = query["pressId"], minutes = ProcessingMinutes, source = "default" });
 
             case ("GET", ["api", "content", "posts", var id]):
                 return Posts.TryGetValue(int.Parse(id), out var post) ? Json(Snapshot(post)) : NotFound();
@@ -286,7 +308,7 @@ internal sealed class FakePlatform : HttpMessageHandler
                 return Json(new UnitSnapshot(Guid.Parse(id), null, "/org/desk", [], []));
 
             case ("GET", ["api", "organization", "local", "units", _, "members"]):
-                return Json(Array.Empty<UnitMember>());
+                return Json(Members.ToArray());
 
             default:
                 return NotFound();
@@ -298,15 +320,91 @@ internal sealed class FakePlatform : HttpMessageHandler
             .Select(x => new ShiftSnapshot(x.Id, x.UnitId, DateTimeOffset.UtcNow.AddHours(-1),
                 DateTimeOffset.UtcNow.AddHours(7), Published: true, Running: !x.Ended, x.Ended, x.Rota.ToArray()));
 
+    // Content's rules for a run's commands, in short.
+    private HttpResponseMessage Command(FakePost post, WorkflowCommandBody command)
+    {
+        if (Commands.Any(c => c.CommandId == command.CommandId)) return Json(new { postId = post.Id, replayed = true });
+        if (command.Type != "bind-run" && post.RunId != command.RunId) return Forbidden("Not bound to this run.");
+        if (command.PressId != post.PressId) return Forbidden("Another press.");
+        var content = command.ContentId is { } of ? Contents[of] : null;
+        if (command.ExpectedVersion != (content?.Version ?? post.Version)) return Conflict("Stale version.");
+        var by = command.Decision?.UserId;
+        if (by is not null && RefusedDeciders.Contains(by)) return Forbidden("The person who decided may not do this.");
+
+        var ownerMayEdit = post.State is "Draft" or "Returned" or "Submitted";
+        switch (command.Type)
+        {
+            case "bind-run":
+                post.RunId = command.RunId;
+                break;
+            case "file-in-unit" when content is not null:
+                content.UnitId = command.UnitId;
+                break;
+            case "file-in-unit":
+                post.UnitId = command.UnitId;
+                break;
+            case "assign" when content is not null:
+                content.AssigneeId = command.AssigneeId;
+                break;
+            case "assign":
+                if (by is null && (post.State == "InReview" || ownerMayEdit))
+                    return Conflict("Without a person's decision the workflow takes the post from nobody.");
+                post.State = "InReview";
+                post.ReviewerId = command.AssigneeId;
+                break;
+            case "mark-processed":
+                if (by is not null && by != post.OwnerId) return Forbidden("Only the owner's decision.");
+                if (ownerMayEdit && by is null) return Conflict("The owner may still edit it.");
+                post.State = "Processed";
+                break;
+            case "set-state" when command.State == "approved":
+                if (post.State != "InReview" || post.ReviewerId != by) return Forbidden("Only the assigned reviewer approves.");
+                post.State = "Approved";
+                break;
+            case "set-state" when command.State == "returned":
+                post.State = "Returned";
+                post.ReviewerId = null;
+                break;
+            case "publish":
+                if (by is null && !(post.State == "Scheduled" && post.ScheduledFor <= DateTimeOffset.UtcNow))
+                    return Conflict("Not a due scheduled post.");
+                post.State = "Published";
+                post.PublishedAt = DateTimeOffset.UtcNow;
+                break;
+            case "schedule":
+                post.State = "Scheduled";
+                post.ScheduledFor = command.PublishAt;
+                break;
+            case "unpublish":
+                post.State = "Approved";
+                post.PublishedAt = null;
+                break;
+            case "release-locks":
+                break;
+            default:
+                return Conflict("Unknown command.");
+        }
+
+        if (content is not null) content.Version++;
+        else if (command.Type != "release-locks") post.Version++;
+        Commands.Enqueue(command);
+        return Json(new { postId = post.Id, replayed = false });
+    }
+
+    private static HttpResponseMessage Forbidden(string detail) => new(HttpStatusCode.Forbidden)
+    {
+        Content = new StringContent(JsonSerializer.Serialize(new { detail }))
+    };
+
     private object Snapshot(FakePost post) => new
     {
         post.Id, post.Version, post.State, post.Categories, post.UnitId, post.ScheduledFor, post.OwnerId,
-        post.PostKind,
+        post.PostKind, post.PressId, post.Title, post.RunId, post.PublishedAt, assigneeId = post.ReviewerId,
         history = post.History.Select(action => new { action }).ToArray(),
         contents = post.Attached.Select(a => new
         {
             a.ContentId, a.Required, fieldKey = Contents[a.ContentId].FieldKey, stage = Contents[a.ContentId].Stage,
-            archived = false
+            archived = false, Contents[a.ContentId].AcceptedRevision
         }).ToArray()
     };
 

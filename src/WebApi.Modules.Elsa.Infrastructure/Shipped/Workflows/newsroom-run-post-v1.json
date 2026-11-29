@@ -1,0 +1,677 @@
+{
+  "definitionId": "newsroom-run-post",
+  "version": 1,
+  "name": "Newsroom post (decisions)",
+  "root": {
+    "type": "Elsa.Flowchart",
+    "version": 1,
+    "id": "flow",
+    "nodeId": "flow",
+    "name": "flow",
+    "metadata": {},
+    "customProperties": {},
+    "activities": [
+      {
+        "type": "Elsa.Start",
+        "version": 1,
+        "id": "start",
+        "nodeId": "flow:start",
+        "name": "start",
+        "metadata": {
+          "designer": {
+            "position": {
+              "x": 0,
+              "y": 0
+            }
+          },
+          "displayText": "Start"
+        }
+      },
+      {
+        "type": "SoftSquare.Newsroom.RunFilePost",
+        "version": 1,
+        "id": "file",
+        "nodeId": "flow:file",
+        "name": "file",
+        "metadata": {
+          "designer": {
+            "position": {
+              "x": 200,
+              "y": 0
+            }
+          },
+          "displayText": "File the post"
+        }
+      },
+      {
+        "type": "SoftSquare.Newsroom.RunProduceContents",
+        "version": 1,
+        "id": "produce",
+        "nodeId": "flow:produce",
+        "name": "produce",
+        "metadata": {
+          "designer": {
+            "position": {
+              "x": 460,
+              "y": 0
+            }
+          },
+          "displayText": "Produce the contents"
+        }
+      },
+      {
+        "type": "SoftSquare.Newsroom.AskToHandIn",
+        "version": 1,
+        "id": "handIn",
+        "nodeId": "flow:handIn",
+        "name": "handIn",
+        "leadAfter": {
+          "typeName": "TimeSpan",
+          "expression": {
+            "type": "Literal",
+            "value": "01:00:00"
+          }
+        },
+        "managerAfter": {
+          "typeName": "TimeSpan",
+          "expression": {
+            "type": "Literal",
+            "value": "04:00:00"
+          }
+        },
+        "metadata": {
+          "designer": {
+            "position": {
+              "x": 740,
+              "y": 0
+            }
+          },
+          "displayText": "Ask the writer to hand in"
+        }
+      },
+      {
+        "type": "SoftSquare.Newsroom.RunAssignReviewer",
+        "version": 1,
+        "id": "assign",
+        "nodeId": "flow:assign",
+        "name": "assign",
+        "metadata": {
+          "designer": {
+            "position": {
+              "x": 1020,
+              "y": 0
+            }
+          },
+          "displayText": "Assign a reviewer"
+        }
+      },
+      {
+        "type": "SoftSquare.Newsroom.AskToReview",
+        "version": 1,
+        "id": "review",
+        "nodeId": "flow:review",
+        "name": "review",
+        "leadAfter": {
+          "typeName": "TimeSpan",
+          "expression": {
+            "type": "Literal",
+            "value": "01:00:00"
+          }
+        },
+        "managerAfter": {
+          "typeName": "TimeSpan",
+          "expression": {
+            "type": "Literal",
+            "value": "04:00:00"
+          }
+        },
+        "metadata": {
+          "designer": {
+            "position": {
+              "x": 1300,
+              "y": 0
+            }
+          },
+          "displayText": "Desk review"
+        }
+      },
+      {
+        "type": "SoftSquare.Newsroom.AskToHandOver",
+        "version": 1,
+        "id": "handOver",
+        "nodeId": "flow:handOver",
+        "name": "handOver",
+        "leadAfter": {
+          "typeName": "TimeSpan",
+          "expression": {
+            "type": "Literal",
+            "value": "01:00:00"
+          }
+        },
+        "managerAfter": {
+          "typeName": "TimeSpan",
+          "expression": {
+            "type": "Literal",
+            "value": "04:00:00"
+          }
+        },
+        "metadata": {
+          "designer": {
+            "position": {
+              "x": 1300,
+              "y": 220
+            }
+          },
+          "displayText": "Hand over the review"
+        }
+      },
+      {
+        "type": "SoftSquare.Newsroom.AskToPublish",
+        "version": 1,
+        "id": "publish",
+        "nodeId": "flow:publish",
+        "name": "publish",
+        "leadAfter": {
+          "typeName": "TimeSpan",
+          "expression": {
+            "type": "Literal",
+            "value": "01:00:00"
+          }
+        },
+        "managerAfter": {
+          "typeName": "TimeSpan",
+          "expression": {
+            "type": "Literal",
+            "value": "04:00:00"
+          }
+        },
+        "metadata": {
+          "designer": {
+            "position": {
+              "x": 1580,
+              "y": 0
+            }
+          },
+          "displayText": "Publication"
+        }
+      },
+      {
+        "type": "SoftSquare.Newsroom.RunPublishWhenDue",
+        "version": 1,
+        "id": "whenDue",
+        "nodeId": "flow:whenDue",
+        "name": "whenDue",
+        "metadata": {
+          "designer": {
+            "position": {
+              "x": 1580,
+              "y": 220
+            }
+          },
+          "displayText": "Publish when due"
+        }
+      },
+      {
+        "type": "SoftSquare.Newsroom.AskToTakeDown",
+        "version": 1,
+        "id": "takeDown",
+        "nodeId": "flow:takeDown",
+        "name": "takeDown",
+        "leadAfter": {
+          "typeName": "TimeSpan",
+          "expression": {
+            "type": "Literal",
+            "value": "01:00:00"
+          }
+        },
+        "managerAfter": {
+          "typeName": "TimeSpan",
+          "expression": {
+            "type": "Literal",
+            "value": "04:00:00"
+          }
+        },
+        "metadata": {
+          "designer": {
+            "position": {
+              "x": 1860,
+              "y": 220
+            }
+          },
+          "displayText": "Take down"
+        }
+      },
+      {
+        "type": "SoftSquare.Newsroom.RunReleaseLocks",
+        "version": 1,
+        "id": "release",
+        "nodeId": "flow:release",
+        "name": "release",
+        "metadata": {
+          "designer": {
+            "position": {
+              "x": 2140,
+              "y": 0
+            }
+          },
+          "displayText": "Release the locks"
+        }
+      },
+      {
+        "type": "SoftSquare.Newsroom.RunNotifyWriter",
+        "version": 1,
+        "id": "notify",
+        "nodeId": "flow:notify",
+        "name": "notify",
+        "message": {
+          "typeName": "String",
+          "expression": {
+            "type": "Literal",
+            "value": "The post's workflow ended."
+          }
+        },
+        "metadata": {
+          "designer": {
+            "position": {
+              "x": 2400,
+              "y": 0
+            }
+          },
+          "displayText": "Tell the writer"
+        }
+      }
+    ],
+    "connections": [
+      {
+        "source": {
+          "activity": "start",
+          "port": "Done"
+        },
+        "target": {
+          "activity": "file",
+          "port": "In"
+        }
+      },
+      {
+        "source": {
+          "activity": "file",
+          "port": "Filed"
+        },
+        "target": {
+          "activity": "produce",
+          "port": "In"
+        }
+      },
+      {
+        "source": {
+          "activity": "file",
+          "port": "NeedsModeration"
+        },
+        "target": {
+          "activity": "file",
+          "port": "In"
+        }
+      },
+      {
+        "source": {
+          "activity": "produce",
+          "port": "Produced"
+        },
+        "target": {
+          "activity": "handIn",
+          "port": "In"
+        }
+      },
+      {
+        "source": {
+          "activity": "handIn",
+          "port": "HandedIn"
+        },
+        "target": {
+          "activity": "assign",
+          "port": "In"
+        }
+      },
+      {
+        "source": {
+          "activity": "handIn",
+          "port": "Moved"
+        },
+        "target": {
+          "activity": "assign",
+          "port": "In"
+        }
+      },
+      {
+        "source": {
+          "activity": "handIn",
+          "port": "Refused"
+        },
+        "target": {
+          "activity": "handIn",
+          "port": "In"
+        }
+      },
+      {
+        "source": {
+          "activity": "assign",
+          "port": "Assigned"
+        },
+        "target": {
+          "activity": "review",
+          "port": "In"
+        }
+      },
+      {
+        "source": {
+          "activity": "assign",
+          "port": "Moved"
+        },
+        "target": {
+          "activity": "publish",
+          "port": "In"
+        }
+      },
+      {
+        "source": {
+          "activity": "review",
+          "port": "Approved"
+        },
+        "target": {
+          "activity": "publish",
+          "port": "In"
+        }
+      },
+      {
+        "source": {
+          "activity": "review",
+          "port": "Returned"
+        },
+        "target": {
+          "activity": "produce",
+          "port": "In"
+        }
+      },
+      {
+        "source": {
+          "activity": "review",
+          "port": "ReviewerAway"
+        },
+        "target": {
+          "activity": "handOver",
+          "port": "In"
+        }
+      },
+      {
+        "source": {
+          "activity": "review",
+          "port": "Refused"
+        },
+        "target": {
+          "activity": "review",
+          "port": "In"
+        }
+      },
+      {
+        "source": {
+          "activity": "handOver",
+          "port": "HandedOver"
+        },
+        "target": {
+          "activity": "review",
+          "port": "In"
+        }
+      },
+      {
+        "source": {
+          "activity": "handOver",
+          "port": "Kept"
+        },
+        "target": {
+          "activity": "review",
+          "port": "In"
+        }
+      },
+      {
+        "source": {
+          "activity": "handOver",
+          "port": "Refused"
+        },
+        "target": {
+          "activity": "review",
+          "port": "In"
+        }
+      },
+      {
+        "source": {
+          "activity": "handOver",
+          "port": "NotNeeded"
+        },
+        "target": {
+          "activity": "assign",
+          "port": "In"
+        }
+      },
+      {
+        "source": {
+          "activity": "publish",
+          "port": "Published"
+        },
+        "target": {
+          "activity": "release",
+          "port": "In"
+        }
+      },
+      {
+        "source": {
+          "activity": "publish",
+          "port": "PublishedAskTakeDown"
+        },
+        "target": {
+          "activity": "takeDown",
+          "port": "In"
+        }
+      },
+      {
+        "source": {
+          "activity": "publish",
+          "port": "Scheduled"
+        },
+        "target": {
+          "activity": "whenDue",
+          "port": "In"
+        }
+      },
+      {
+        "source": {
+          "activity": "publish",
+          "port": "Returned"
+        },
+        "target": {
+          "activity": "produce",
+          "port": "In"
+        }
+      },
+      {
+        "source": {
+          "activity": "publish",
+          "port": "Refused"
+        },
+        "target": {
+          "activity": "publish",
+          "port": "In"
+        }
+      },
+      {
+        "source": {
+          "activity": "publish",
+          "port": "Moved"
+        },
+        "target": {
+          "activity": "release",
+          "port": "In"
+        }
+      },
+      {
+        "source": {
+          "activity": "whenDue",
+          "port": "Published"
+        },
+        "target": {
+          "activity": "release",
+          "port": "In"
+        }
+      },
+      {
+        "source": {
+          "activity": "whenDue",
+          "port": "BackToDesk"
+        },
+        "target": {
+          "activity": "publish",
+          "port": "In"
+        }
+      },
+      {
+        "source": {
+          "activity": "takeDown",
+          "port": "TakenDown"
+        },
+        "target": {
+          "activity": "release",
+          "port": "In"
+        }
+      },
+      {
+        "source": {
+          "activity": "takeDown",
+          "port": "Kept"
+        },
+        "target": {
+          "activity": "release",
+          "port": "In"
+        }
+      },
+      {
+        "source": {
+          "activity": "takeDown",
+          "port": "Changed"
+        },
+        "target": {
+          "activity": "release",
+          "port": "In"
+        }
+      },
+      {
+        "source": {
+          "activity": "takeDown",
+          "port": "NotNeeded"
+        },
+        "target": {
+          "activity": "release",
+          "port": "In"
+        }
+      },
+      {
+        "source": {
+          "activity": "takeDown",
+          "port": "Refused"
+        },
+        "target": {
+          "activity": "takeDown",
+          "port": "In"
+        }
+      },
+      {
+        "source": {
+          "activity": "release",
+          "port": "Done"
+        },
+        "target": {
+          "activity": "notify",
+          "port": "In"
+        }
+      },
+      {
+        "source": {
+          "activity": "file",
+          "port": "ProjectEnded"
+        },
+        "target": {
+          "activity": "release",
+          "port": "In"
+        }
+      },
+      {
+        "source": {
+          "activity": "produce",
+          "port": "ProjectEnded"
+        },
+        "target": {
+          "activity": "release",
+          "port": "In"
+        }
+      },
+      {
+        "source": {
+          "activity": "handIn",
+          "port": "ProjectEnded"
+        },
+        "target": {
+          "activity": "release",
+          "port": "In"
+        }
+      },
+      {
+        "source": {
+          "activity": "assign",
+          "port": "ProjectEnded"
+        },
+        "target": {
+          "activity": "release",
+          "port": "In"
+        }
+      },
+      {
+        "source": {
+          "activity": "review",
+          "port": "ProjectEnded"
+        },
+        "target": {
+          "activity": "release",
+          "port": "In"
+        }
+      },
+      {
+        "source": {
+          "activity": "handOver",
+          "port": "ProjectEnded"
+        },
+        "target": {
+          "activity": "release",
+          "port": "In"
+        }
+      },
+      {
+        "source": {
+          "activity": "publish",
+          "port": "ProjectEnded"
+        },
+        "target": {
+          "activity": "release",
+          "port": "In"
+        }
+      },
+      {
+        "source": {
+          "activity": "whenDue",
+          "port": "ProjectEnded"
+        },
+        "target": {
+          "activity": "release",
+          "port": "In"
+        }
+      }
+    ]
+  }
+}

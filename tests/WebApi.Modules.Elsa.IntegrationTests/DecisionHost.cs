@@ -9,21 +9,27 @@ using soft.square.net.WebApi.Contracts.Tenancy;
 using soft.square.net.WebApi.Data.Messaging;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Data;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Decisions;
+using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Runs;
 
 namespace soft.square.net.WebApi.Modules.Elsa.IntegrationTests;
 
 /// <summary>What the module's container holds for decision tasks, with the platform's part of it faked.</summary>
 internal static class DecisionHost
 {
-    public static IServiceCollection AddDecisionTables(this IServiceCollection host, string database)
+    public static IServiceCollection AddDecisionTables(this IServiceCollection host, string database) =>
+        host.AddDecisionTables(_ => database);
+
+    /// <param name="database">The connection string of the scope's tenant.</param>
+    public static IServiceCollection AddDecisionTables(this IServiceCollection host, Func<IServiceProvider, string> database)
     {
         host.AddScoped<ScopeTenant>();
         host.AddScoped<ITenantContext>(services => services.GetRequiredService<ScopeTenant>());
         host.AddScoped<ITenantScopeInitializer>(services => services.GetRequiredService<ScopeTenant>());
-        host.AddDbContext<WorkflowEventsDbContext>(options => options.UseNpgsql(database));
+        host.AddDbContext<WorkflowEventsDbContext>((services, options) => options.UseNpgsql(database(services)));
         host.AddScoped<IIntegrationEvents, OutboxEvents>();
         host.AddSingleton(TimeProvider.System);
         host.AddScoped<DecisionStore>();
+        host.AddScoped<RunBindingStore>();
         return host;
     }
 }

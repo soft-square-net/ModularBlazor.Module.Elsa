@@ -102,6 +102,9 @@ namespace soft.square.net.WebApi.Modules.Elsa.Infrastructure.Migrations.PostgreS
                         .HasMaxLength(128)
                         .HasColumnType("character varying(128)");
 
+                    b.Property<int?>("AnsweredVersion")
+                        .HasColumnType("integer");
+
                     b.Property<string>("AssigneePermission")
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)");
@@ -113,6 +116,9 @@ namespace soft.square.net.WebApi.Modules.Elsa.Infrastructure.Migrations.PostgreS
                     b.Property<string>("AssigneeUserId")
                         .HasMaxLength(128)
                         .HasColumnType("character varying(128)");
+
+                    b.Property<string>("Authorization")
+                        .HasColumnType("text");
 
                     b.Property<string>("Choice")
                         .HasMaxLength(40)
@@ -147,6 +153,12 @@ namespace soft.square.net.WebApi.Modules.Elsa.Infrastructure.Migrations.PostgreS
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)");
 
+                    b.Property<DateTimeOffset?>("UsedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("UsedOutcome")
+                        .HasColumnType("text");
+
                     b.Property<long>("Version")
                         .IsConcurrencyToken()
                         .HasColumnType("bigint");
@@ -168,6 +180,87 @@ namespace soft.square.net.WebApi.Modules.Elsa.Infrastructure.Migrations.PostgreS
                     b.HasIndex("State", "ClosedAt");
 
                     b.ToTable("decision_tasks", "elsa_events");
+                });
+
+            modelBuilder.Entity("soft.square.net.WebApi.Modules.Elsa.Infrastructure.Decisions.DecisionViewRow", b =>
+                {
+                    b.Property<string>("TaskId")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("UserId")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<DateTimeOffset>("At")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("TenantId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<int>("Version")
+                        .HasColumnType("integer");
+
+                    b.HasKey("TaskId", "UserId");
+
+                    b.HasIndex("TenantId");
+
+                    b.ToTable("decision_views", "elsa_events");
+                });
+
+            modelBuilder.Entity("soft.square.net.WebApi.Modules.Elsa.Infrastructure.Runs.RunBindingRow", b =>
+                {
+                    b.Property<string>("InstanceId")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<Guid?>("ContentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("DefinitionId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<DateTimeOffset?>("EndsAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("PostId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("PressId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("RootInstanceId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<Guid>("SectionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("TenantId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.HasKey("InstanceId");
+
+                    b.HasIndex("ProjectId");
+
+                    b.HasIndex("TenantId");
+
+                    b.ToTable("workflow_runs", "elsa_events");
                 });
 #pragma warning restore 612, 618
         }

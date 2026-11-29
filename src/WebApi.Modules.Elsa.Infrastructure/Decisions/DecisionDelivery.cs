@@ -12,6 +12,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using soft.square.net.WebApi.Contracts.Decisions;
 using soft.square.net.WebApi.Contracts.Tenancy;
+using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Newsroom.Run;
 
 namespace soft.square.net.WebApi.Modules.Elsa.Infrastructure.Decisions;
 
@@ -51,8 +52,14 @@ internal sealed class CancelAskedTasks(IDecisionBoard board) : INotificationHand
     public async Task HandleAsync(ActivityCancelled notification, CancellationToken cancellationToken)
     {
         var context = notification.ActivityExecutionContext;
-        if (context.Activity is not AskUser) return;
-        await board.CancelAsync(AskUser.TenantOf(context), AskUser.TaskIdOf(context), cancellationToken);
+        if (context.Activity is AskUser)
+            await board.CancelAsync(AskUser.TenantOf(context), AskUser.TaskIdOf(context), cancellationToken);
+        else if (context.Activity is RunDecisionActivity)
+            await board.InStoreAsync(AskUser.TenantOf(context), async (store, token) =>
+            {
+                await store.CancelActivityAsync(context.WorkflowExecutionContext.Id, context.Id, token);
+                return true;
+            }, cancellationToken);
     }
 }
 
@@ -157,7 +164,7 @@ internal sealed class DecisionDelivery(
 
 /// <summary>Runs <see cref="DecisionDelivery.SweepAsync"/> for each active tenant.</summary>
 internal sealed class DecisionSweeperService(
-    ElsaEngine engine, ITenantDirectory directory, IConfiguration settings, ILogger<DecisionSweeperService> logger)
+    IElsaRunner engine, ITenantDirectory directory, IConfiguration settings, ILogger<DecisionSweeperService> logger)
     : BackgroundService
 {
     public const string IntervalSetting = "Elsa:Decisions:SweepInterval";

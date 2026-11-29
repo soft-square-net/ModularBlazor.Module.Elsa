@@ -15,6 +15,7 @@ internal static class DecisionServices
         services.TryAddSingleton<IDecisionBoard>(_ => new HostDecisionBoard(module));
         services.TryAddScoped<DecisionDelivery>();
         services.TryAddScoped<RunTimelineReader>();
+        services.TryAddSingleton<IRunBindings>(_ => new HostRunBindings(module));
         services.AddNotificationHandler<CancelAskedTasks>();
         services.AddNotificationHandler<CancelTasksOfEndedRuns>();
         services.AddNotificationHandler<ValidateAskUser>();

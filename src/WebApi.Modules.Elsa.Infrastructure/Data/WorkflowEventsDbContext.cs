@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore.Design;
 using soft.square.net.WebApi.Contracts.Tenancy;
 using soft.square.net.WebApi.Data;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Decisions;
+using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Runs;
 
 namespace soft.square.net.WebApi.Modules.Elsa.Infrastructure.Data;
 
@@ -18,7 +19,25 @@ public sealed class WorkflowEventsDbContext(DbContextOptions<WorkflowEventsDbCon
 
     protected override bool UsesIntegrationEvents => true;
 
-    protected override void ConfigureModel(ModelBuilder modelBuilder) =>
+    protected override void ConfigureModel(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<RunBindingRow>(run =>
+        {
+            run.ToTable("workflow_runs");
+            run.HasKey(r => r.InstanceId);
+            run.Property(r => r.InstanceId).HasMaxLength(128).ValueGeneratedNever();
+            run.Property(r => r.RootInstanceId).HasMaxLength(128).IsRequired();
+            run.Property(r => r.PressId).HasMaxLength(128).IsRequired();
+            run.Property(r => r.DefinitionId).HasMaxLength(128).IsRequired();
+            run.HasIndex(r => r.ProjectId);
+        });
+        modelBuilder.Entity<DecisionViewRow>(view =>
+        {
+            view.ToTable("decision_views");
+            view.HasKey(v => new { v.TaskId, v.UserId });
+            view.Property(v => v.TaskId).HasMaxLength(64);
+            view.Property(v => v.UserId).HasMaxLength(128);
+        });
         modelBuilder.Entity<DecisionTaskRow>(task =>
         {
             task.ToTable("decision_tasks");
@@ -37,6 +56,7 @@ public sealed class WorkflowEventsDbContext(DbContextOptions<WorkflowEventsDbCon
             task.Property(t => t.Version).IsConcurrencyToken(); // one answer wins
             task.HasIndex(t => new { t.State, t.ClosedAt });
         });
+    }
 }
 
 internal sealed class WorkflowEventsDesignTimeFactory : IDesignTimeDbContextFactory<WorkflowEventsDbContext>

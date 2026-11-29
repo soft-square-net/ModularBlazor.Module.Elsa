@@ -2,6 +2,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using soft.square.net.WebApi.Contracts.Decisions;
 using soft.square.net.WebApi.Contracts.Security;
+using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Newsroom.Platform;
+using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Newsroom.Run;
 
 namespace soft.square.net.WebApi.Modules.Elsa.Infrastructure.Decisions;
 
@@ -9,6 +11,7 @@ namespace soft.square.net.WebApi.Modules.Elsa.Infrastructure.Decisions;
 public sealed record DecisionResult(int Status, DecisionTaskView? Task = null, DecisionProblem? Problem = null)
 {
     public static readonly DecisionResult NotFound = new(404);
+    public static readonly DecisionResult Unavailable = new(503);
     public static DecisionResult Ok(DecisionTaskView task) => new(200, task);
     public static DecisionResult Closed(DecisionTaskState state) =>
         new(409, Problem: new DecisionProblem(DecisionProblem.Closed) { State = state });
@@ -22,12 +25,17 @@ public sealed record DecisionResult(int Status, DecisionTaskView? Task = null, D
 /// lets anyone else read or answer a task here. In the module's container, in the request's tenant.
 /// </summary>
 internal sealed class DecisionService(
-    DecisionStore store, IGrantStore grants, ElsaEngine engine, TimeProvider clock, ILogger<DecisionService> logger)
+    DecisionStore store, IGrantStore grants, IElsaRunner engine, TimeProvider clock, ILogger<DecisionService> logger)
 {
-    public async Task<DecisionResult> GetAsync(string? userId, string id, CancellationToken ct)
+    public async Task<DecisionResult> GetAsync(string tenantId, string? userId, string id, CancellationToken ct)
     {
         if (userId is null || await store.FindAsync(id, ct) is not { } row) return DecisionResult.NotFound;
         var may = await MayAnswerAsync(row, userId, ct);
+        // What they see now is what an answer to an authorizing question is about.
+        if (may && row is { State: DecisionTaskState.Open, Authorization: not null } &&
+            await PostVersionAsync(tenantId, row, ct) is { } version)
+            await store.SeenAsync(row.Id, userId, version, ct);
+
         // Whoever answered it may still look at what they said, after the shift too.
         return may || row.AnsweredBy == userId
             ? DecisionResult.Ok(View(row, may))
@@ -60,7 +68,19 @@ internal sealed class DecisionService(
             return DecisionResult.Closed((await store.FindAsync(id, ct))?.State ?? DecisionTaskState.Cancelled);
         }
 
-        if (!await store.AnswerAsync(row, choice, DecisionSchema.Answered(answer.Fields), userId, ct))
+        var answered = DecisionSchema.Answered(answer.Fields);
+        int? decidedAbout = null;
+        if (row.Authorization is { } stored)
+        {
+            var authorization = RunAuthorization.Read(stored);
+            var missing = DecisionKinds.Check(authorization.Kind, choice, answered, clock.GetUtcNow());
+            if (missing.Count > 0) return DecisionResult.Invalid(missing);
+            decidedAbout = await store.SeenVersionAsync(row.Id, userId, ct) ?? await PostVersionAsync(tenantId, row, ct);
+            // Without knowing what was decided about, nothing is recorded: the person answers again later.
+            if (decidedAbout is null) return DecisionResult.Unavailable;
+        }
+
+        if (!await store.AnswerAsync(row, choice, answered, userId, ct, decidedAbout))
             return DecisionResult.Closed((await store.FindAsync(id, ct))?.State ?? DecisionTaskState.Cancelled);
 
         try
@@ -78,6 +98,21 @@ internal sealed class DecisionService(
         }
 
         return DecisionResult.Ok(View(row, mayAnswer: false));
+    }
+
+    private async Task<int?> PostVersionAsync(string tenantId, DecisionTaskRow row, CancellationToken ct)
+    {
+        var postId = RunAuthorization.Read(row.Authorization!).PostId;
+        try
+        {
+            return await engine.RunInTenantAsync(tenantId, async (services, token) =>
+                (await services.GetRequiredService<ContentModuleApi>().PostAsync(postId, token))?.Version, ct);
+        }
+        catch (PlatformUnavailableException exception)
+        {
+            logger.LogWarning(exception, "Content did not say the version of post {PostId} for task {TaskId}.", postId, row.Id);
+            return null;
+        }
     }
 
     private Task<bool> MayAnswerAsync(DecisionTaskRow row, string userId, CancellationToken ct) =>
