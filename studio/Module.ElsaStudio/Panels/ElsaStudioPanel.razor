@@ -1,0 +1,34 @@
+@inject IHttpClientFactory Http
+@using soft.square.net.ModularBlazor.Abstractions
+
+@*
+  Elsa Studio, a separate app the gateway serves under studio/elsa/, in a frame. No token is handed to it: it signs in at
+  the identity service itself (the browser is already signed in there, so no password is asked), for this user's tenant.
+*@
+
+@if (_source is null)
+{
+  <p style="padding:.75rem">@(Culture?.StartsWith("ar", StringComparison.OrdinalIgnoreCase) == true
+    ? "سجّل الدخول إلى مستأجر لتصميم سير العمل." : "Sign in to a tenant to design workflows.")</p>
+}
+else
+{
+  <iframe src="@_source" title="Elsa Studio" style="width:100%;height:100%;min-height:32rem;border:0;display:block"
+          referrerpolicy="strict-origin-when-cross-origin"></iframe>
+}
+
+@code {
+  private string? _source;
+
+  [CascadingParameter] public Task<AuthenticationState>? Auth { get; set; }
+  [CascadingParameter(Name = "Culture")] public string? Culture { get; set; }
+
+  protected override async Task OnParametersSetAsync()
+  {
+    var user = Auth is null ? null : (await Auth).User;
+    var gateway = Http.CreateClient(HttpClientNames.WebApi).BaseAddress;
+    _source = user?.FindFirst("tenant")?.Value is { Length: > 0 } tenant && gateway is not null
+      ? new Uri(gateway, $"studio/elsa/workflows/definitions?tenant={Uri.EscapeDataString(tenant)}").ToString()
+      : null;
+  }
+}
