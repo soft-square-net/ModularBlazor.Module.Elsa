@@ -55,7 +55,10 @@ the setting to `false`: what was created after the switch stays in the tenant da
 ## Press labels and the press filter
 
 Every definition has a label: a press id, or `system` (also when it has none). A definition keeps the label it was made
-with. Every run has its own press too: the press of its post, which the engine reads from Content when it starts the run
+with. The label is the `softsquare.press` custom property of a new definition. Without it, an author with the whole-tenant
+right gets `system`, an author for exactly one press gets that press, and an author for several must give it.
+
+Every run has its own press too: the press of its post, which the engine reads from Content when it starts the run
 and stores with it. A run's label is its press, else its definition's label. So a run of a `system` workflow for a post
 of press A is press A's run.
 
