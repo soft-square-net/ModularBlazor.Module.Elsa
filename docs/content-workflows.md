@@ -10,6 +10,10 @@ It needs a Content whose workflow commands accept the owner's decision on `mark-
 ([Content's workflow runs](https://github.com/soft-square-net/ModularBlazor.Module.Content/blob/main/docs/workflow-runs.md)).
 Upgrade Content first. Content's per-tenant workflow switch stays **off** until every part of the plan is installed.
 
+> **Warning: run workflows need that switch.** While it is off, Content refuses a run's commands. A run workflow, such
+> as `newsroom-run-post`, starts, but its first step, **File the post**, keeps retrying, and the NewsRoom project stays
+> `Approved`. **Until the switch may be turned on, do not list a run workflow in NewsRoom for a real tenant.**
+
 ## Settings
 
 | Module setting | Default | On |
