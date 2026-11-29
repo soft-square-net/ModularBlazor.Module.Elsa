@@ -104,7 +104,7 @@ public sealed class RunTimelineEndpoints : ICarterModule
                 http.Response.Headers.CacheControl = "no-store";
                 var settings = (IConfiguration)http.RequestServices.GetService(typeof(IConfiguration))!;
                 var access = (IRunRecordAccess)http.RequestServices.GetService(typeof(IRunRecordAccess))!;
-                var engine = (ElsaEngine)http.RequestServices.GetService(typeof(ElsaEngine))!;
+                var engine = (IElsaRunner)http.RequestServices.GetService(typeof(IElsaRunner))!;
 
                 if (tenant.TenantId is not { } tenantId || !RunRecordRef.IsSafeId(runId) ||
                     !RunRecordRef.TryParse(record, out var of) || !Trusted(settings, of.Module) ||

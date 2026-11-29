@@ -1,0 +1,74 @@
+{
+  "definitionId": "newsroom-run-content",
+  "version": 1,
+  "name": "Newsroom content task (run)",
+  "root": {
+    "type": "Elsa.Flowchart",
+    "version": 1,
+    "id": "flow",
+    "nodeId": "flow",
+    "name": "flow",
+    "metadata": {},
+    "customProperties": {},
+    "activities": [
+      {
+        "type": "Elsa.Start",
+        "version": 1,
+        "id": "start",
+        "nodeId": "flow:start",
+        "name": "start",
+        "metadata": {
+          "designer": {
+            "position": {
+              "x": 0,
+              "y": 0
+            }
+          },
+          "displayText": "Start"
+        }
+      },
+      {
+        "type": "SoftSquare.Newsroom.RunContentTask",
+        "version": 1,
+        "id": "task",
+        "nodeId": "flow:task",
+        "name": "task",
+        "leadAfter": {
+          "typeName": "TimeSpan",
+          "expression": {
+            "type": "Literal",
+            "value": "01:00:00"
+          }
+        },
+        "managerAfter": {
+          "typeName": "TimeSpan",
+          "expression": {
+            "type": "Literal",
+            "value": "04:00:00"
+          }
+        },
+        "metadata": {
+          "designer": {
+            "position": {
+              "x": 220,
+              "y": 0
+            }
+          },
+          "displayText": "Content task"
+        }
+      }
+    ],
+    "connections": [
+      {
+        "source": {
+          "activity": "start",
+          "port": "Done"
+        },
+        "target": {
+          "activity": "task",
+          "port": "In"
+        }
+      }
+    ]
+  }
+}

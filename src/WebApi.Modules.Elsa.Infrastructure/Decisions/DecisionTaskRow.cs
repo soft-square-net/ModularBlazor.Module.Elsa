@@ -43,6 +43,23 @@ public sealed class DecisionTaskRow : ITenantOwned
     /// </summary>
     public long Version { get; set; }
 
+    /// <summary>
+    /// What the answer lets the workflow do (<see cref="Newsroom.Run.RunAuthorization"/> as JSON); null for a plain
+    /// question. It never changes.
+    /// </summary>
+    public string? Authorization { get; set; }
+
+    /// <summary>
+    /// The post's version the person answered about: as it was when they last opened the question, else when they
+    /// answered. The command that carries the answer out expects exactly this version.
+    /// </summary>
+    public int? AnsweredVersion { get; set; }
+
+    /// <summary>When the authorization was spent, and how the activity went on. An answer is used once.</summary>
+    public DateTimeOffset? UsedAt { get; set; }
+
+    public string? UsedOutcome { get; set; }
+
     public DecisionAssignee Assignee =>
         new() { UserId = AssigneeUserId, UnitId = AssigneeUnitId, Permission = AssigneePermission };
 
@@ -78,4 +95,20 @@ public sealed record NewDecisionTask(
     string ActivityInstanceId,
     DecisionQuestion Question,
     DecisionAssignee Assignee,
-    DateTimeOffset? DueAt);
+    DateTimeOffset? DueAt)
+{
+    public string? Authorization { get; init; }
+}
+
+/// <summary>
+/// The post's version when a person last opened an authorizing question (table <c>decision_views</c>): what they decide
+/// about.
+/// </summary>
+public sealed class DecisionViewRow : ITenantOwned
+{
+    public string TaskId { get; set; } = "";
+    public string UserId { get; set; } = "";
+    public string TenantId { get; set; } = "";
+    public int Version { get; set; }
+    public DateTimeOffset At { get; set; }
+}

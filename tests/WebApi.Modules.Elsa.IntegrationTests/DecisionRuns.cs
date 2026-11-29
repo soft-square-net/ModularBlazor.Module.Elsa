@@ -438,7 +438,7 @@ public class DecisionRuns(PostgresServer server) : IAsyncLifetime
     }
 
     private Task<DecisionResult> GetAsync(string? user, string task, string tenant = Tenants.A) =>
-        WithServiceAsync(tenant, service => service.GetAsync(user, task, Ct));
+        WithServiceAsync(tenant, service => service.GetAsync(tenant, user, task, Ct));
 
     private Task<DecisionResult> AnswerAsync(string? user, string task, string choice, JsonElement? fields,
         string tenant = Tenants.A) =>
@@ -495,7 +495,7 @@ public class DecisionRuns(PostgresServer server) : IAsyncLifetime
         builder.Services.AddAuthentication("test").AddScheme<AuthenticationSchemeOptions, HeaderUser>("test", null);
         builder.Services.AddAuthorization();
         builder.Services.AddSingleton(records);
-        builder.Services.AddSingleton(_replica.Engine);
+        builder.Services.AddSingleton<IElsaRunner>(_replica.Engine);
         builder.Services.AddScoped<ITenantContext>(services =>
         {
             var tenant = new ScopeTenant();

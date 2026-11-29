@@ -8,7 +8,8 @@ namespace soft.square.net.WebApi.Modules.Elsa.Infrastructure.Newsroom.Platform;
 public sealed record PostSnapshot(
     int Id, int Version, string State, IReadOnlyList<string> Categories, Guid? UnitId, DateTimeOffset? ScheduledFor,
     string? OwnerId = null, IReadOnlyList<PostContentSnapshot>? Contents = null, string? PostKind = null,
-    IReadOnlyList<PostHistoryEntry>? History = null)
+    IReadOnlyList<PostHistoryEntry>? History = null, string? PressId = null, string? Title = null, string? RunId = null,
+    DateTimeOffset? PublishedAt = null, string? AssigneeId = null)
 {
     /// <summary>
     /// Whether the post's schedule was taken back since a reviewer last approved it. Content shows such a post as plain
@@ -23,10 +24,37 @@ public sealed record PostSnapshot(
 public sealed record PostHistoryEntry(string Action);
 
 /// <summary>A content attached to a post. <paramref name="FieldKey"/> is its content kind.</summary>
-public sealed record PostContentSnapshot(Guid ContentId, bool Required, string FieldKey, string Stage, bool Archived);
+public sealed record PostContentSnapshot(
+    Guid ContentId, bool Required, string FieldKey, string Stage, bool Archived, int? AcceptedRevision = null);
 
 public sealed record ContentSnapshot(
-    Guid Id, int Version, string Stage, string? AssigneeId, string? SectionId, Guid? UnitId, string? FieldKey = null);
+    Guid Id, int Version, string Stage, string? AssigneeId, string? SectionId, Guid? UnitId, string? FieldKey = null,
+    int? AcceptedRevision = null, DateTimeOffset? ArchivedAt = null, ContentLockSnapshot? Lock = null);
+
+/// <summary>Who works on a content for a run, and until when.</summary>
+public sealed record ContentLockSnapshot(string HolderId, string RunId, DateTimeOffset ExpiresAt);
+
+/// <summary>The person whose decision a command carries out, and the task they answered.</summary>
+public sealed record CommandDecision(string UserId, string TaskId);
+
+/// <summary>
+/// One of Content's workflow commands (<c>POST /api/content/posts/{id}/workflow/commands</c>), a copy of Content's
+/// record. The run and press are filled in from the run's binding when it is sent.
+/// </summary>
+public sealed record WorkflowCommandBody(string CommandId, string Type, int ExpectedVersion)
+{
+    public string RunId { get; init; } = "";
+    public string PressId { get; init; } = "";
+    public Guid? ContentId { get; init; }
+    public CommandDecision? Decision { get; init; }
+    public Guid? ProjectId { get; init; }
+    public string? State { get; init; }
+    public string? AssigneeId { get; init; }
+    public Guid? UnitId { get; init; }
+    public DateTimeOffset? PublishAt { get; init; }
+    public DateTimeOffset? DueAt { get; init; }
+    public string? Reason { get; init; }
+}
 
 public sealed record RotaMember(
     string UserId, string RoleKey, bool IsLead, DateTimeOffset? CheckedInAt, DateTimeOffset? CheckedOutAt);
@@ -46,6 +74,21 @@ internal sealed class ContentModuleApi(PlatformApi api)
 
     public Task<ContentSnapshot?> ContentAsync(Guid id, CancellationToken ct) =>
         api.FindAsync<ContentSnapshot>($"/api/content/contents/{id:D}", ct);
+
+    /// <summary>A workflow command of the post's run. A 403 is Content's answer about the command.</summary>
+    public Task<PlatformAnswer> CommandAsync(int postId, WorkflowCommandBody command, CancellationToken ct) =>
+        api.SendAsync(HttpMethod.Post, $"/api/content/posts/{postId}/workflow/commands", command, ct, refusalIsAnswer: true);
+
+    private sealed record ProcessingTime(int Minutes);
+
+    /// <summary>The section's processing time on the press, else the press's, else Content's default.</summary>
+    public async Task<int> ProcessingMinutesAsync(string pressId, Guid? unitId, CancellationToken ct)
+    {
+        var path = $"/api/content/processing-times/resolve?pressId={Uri.EscapeDataString(pressId)}" +
+                   (unitId is { } unit ? $"&unitId={unit:D}" : "");
+        return (await api.FindAsync<ProcessingTime>(path, ct)
+                ?? throw new PlatformUnavailableException($"Content resolved no processing time for press '{pressId}'.")).Minutes;
+    }
 
     /// <param name="unitId">Null clears the unit.</param>
     public Task<PlatformAnswer> SetPostUnitAsync(int id, int version, Guid? unitId, CancellationToken ct) =>

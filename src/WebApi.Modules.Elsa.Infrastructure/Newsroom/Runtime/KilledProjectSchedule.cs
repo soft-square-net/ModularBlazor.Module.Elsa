@@ -19,6 +19,15 @@ internal sealed class KilledProjectSchedule(
         var project = await projects.GetAsync(projectId, ct);
         if (project?.PostId is not { } postId) return;
         if (await content.PostAsync(postId, ct) is not { State: "Scheduled" } post) return;
+        // A run's post: Content refuses the manual unschedule, and itself holds back what a killed run scheduled. Taking
+        // it off the schedule is a person's decision.
+        if (post.RunId is not null)
+        {
+            logger.LogInformation(
+                "Post {PostId} of the killed project {ProjectId} keeps its schedule: Content holds a killed run's schedule.",
+                postId, projectId);
+            return;
+        }
 
         var answer = await content.UnscheduleAsync(postId, post.Version, ct);
         if (answer.IsSuccess)

@@ -2,6 +2,8 @@
 
 Elsa: the optional Elsa workflow engine, for newsroom automation. It is a module of the [ModularBlazor](https://github.com/soft-square-net/ModularBlazor.Platform) platform, released on its own as the bundle `elsa`.
 
+Content workflows: [docs/content-workflows.md](docs/content-workflows.md) · [العربية](docs/content-workflows.ar.md)
+
 > **Status: moved in.** The code moved here from the platform repo and builds against the platform packages.
 > Nothing here is packed as a bundle yet: build it and upload the entry project's output in the admin area.
 

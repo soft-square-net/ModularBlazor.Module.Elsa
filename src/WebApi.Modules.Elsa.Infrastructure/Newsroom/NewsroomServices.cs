@@ -29,6 +29,7 @@ internal static class NewsroomServices
         services.TryAddScoped<IShiftWorkload, HttpShiftWorkload>();
         services.TryAddSingleton<ILiveMessenger>(engine => new HostLiveMessenger(
             module, engine.GetRequiredService<ILoggerFactory>().CreateLogger<HostLiveMessenger>()));
+        services.TryAddScoped<Press.ElsaPressDefinitions>();
         services.TryAddScoped<NewsroomWorkflows>();
         services.TryAddScoped<IContentWorkflows>(provider => provider.GetRequiredService<NewsroomWorkflows>());
         services.TryAddScoped<OverdueTimers>();

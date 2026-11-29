@@ -21,7 +21,7 @@ public sealed class DecisionEndpoints : ICarterModule
                 HttpContext http, CancellationToken ct) =>
             {
                 if (tenant.TenantId is null) return Results.NotFound();
-                return Result(await Service(http).GetAsync(access.UserId, id, ct), http);
+                return Result(await Service(http).GetAsync(tenant.TenantId, access.UserId, id, ct), http);
             })
             .RequireAuthorization()
             .WithName("Elsa_DecisionTask")

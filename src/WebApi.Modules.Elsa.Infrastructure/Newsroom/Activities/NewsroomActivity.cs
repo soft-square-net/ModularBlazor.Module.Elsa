@@ -10,6 +10,7 @@ using Microsoft.Extensions.Logging;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Newsroom.Events;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Newsroom.Platform;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Newsroom.Runtime;
+using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Runs;
 
 namespace soft.square.net.WebApi.Modules.Elsa.Infrastructure.Newsroom.Activities;
 
@@ -57,14 +58,21 @@ public abstract class NewsroomActivity : Activity
 
     protected abstract Task<WaitStep> StepAsync(ActivityExecutionContext context, CancellationToken ct);
 
-    protected override ValueTask ExecuteAsync(ActivityExecutionContext context)
+    protected override async ValueTask ExecuteAsync(ActivityExecutionContext context)
     {
+        // A run bound to a post acts on that post only: the activities that take a post or a content as an input could
+        // point anywhere, so they do not run in it.
+        if (this is not Run.RunActivity && await context.GetRequiredService<Runs.IRunBindings>()
+                .FindAsync(Notify.TenantOf(context), context.WorkflowExecutionContext.Id, context.CancellationToken) is not null)
+            throw new InvalidOperationException(
+                $"'{Type}' does not run in a post's workflow run; use the run's own activities.");
+
         if (context.ActivityInput.TryGetValue(BackwardInput, out var backward) && backward is true)
             context.SetProperty(BackwardProperty, true);
-        return AdvanceAsync(context);
+        await AdvanceAsync(context);
     }
 
-    private ValueTask OnSignalAsync(ActivityExecutionContext context) => AdvanceAsync(context);
+    private protected ValueTask OnSignalAsync(ActivityExecutionContext context) => AdvanceAsync(context);
 
     private ValueTask OnTimerAsync(ActivityExecutionContext context) => AdvanceAsync(context);
 

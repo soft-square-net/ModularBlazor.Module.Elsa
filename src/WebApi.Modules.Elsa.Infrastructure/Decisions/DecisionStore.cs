@@ -36,6 +36,7 @@ public sealed class DecisionStore(WorkflowEventsDbContext db, IIntegrationEvents
             AssigneeUserId = task.Assignee.UserId,
             AssigneeUnitId = task.Assignee.UnitId,
             AssigneePermission = task.Assignee.Permission,
+            Authorization = task.Authorization,
             DueAt = task.DueAt?.ToUniversalTime(),
             CreatedAt = clock.GetUtcNow(),
             State = DecisionTaskState.Open,
@@ -60,9 +61,10 @@ public sealed class DecisionStore(WorkflowEventsDbContext db, IIntegrationEvents
 
     /// <summary>Records the answer, unless the task was closed meanwhile: the first one wins.</summary>
     public Task<bool> AnswerAsync(DecisionTaskRow row, string choice, IReadOnlyDictionary<string, JsonElement> fields,
-        string userId, CancellationToken ct) =>
+        string userId, CancellationToken ct, int? version = null) =>
         CloseAsync(row, DecisionTaskState.Answered, r =>
         {
+            r.AnsweredVersion = version;
             r.Choice = choice;
             r.Fields = fields.Count == 0 ? null : JsonSerializer.Serialize(fields, JsonSerializerOptions.Web);
             r.AnsweredBy = userId;
@@ -83,6 +85,60 @@ public sealed class DecisionStore(WorkflowEventsDbContext db, IIntegrationEvents
         foreach (var id in open)
             if (await CancelAsync(id, ct)) cancelled++;
         return cancelled;
+    }
+
+    /// <summary>Notes the version a person sees now, for the answer they may give.</summary>
+    public async Task SeenAsync(string taskId, string userId, int version, CancellationToken ct)
+    {
+        var view = await db.Set<DecisionViewRow>().FirstOrDefaultAsync(v => v.TaskId == taskId && v.UserId == userId, ct);
+        if (view is null) db.Add(view = new DecisionViewRow { TaskId = taskId, UserId = userId });
+        view.Version = version;
+        view.At = clock.GetUtcNow();
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException)
+        {
+            db.ChangeTracker.Clear(); // the same person opened it twice at once
+        }
+    }
+
+    public async Task<int?> SeenVersionAsync(string taskId, string userId, CancellationToken ct) =>
+        await db.Set<DecisionViewRow>().AsNoTracking().Where(v => v.TaskId == taskId && v.UserId == userId)
+            .Select(v => (int?)v.Version).FirstOrDefaultAsync(ct);
+
+    /// <summary>
+    /// Spends an answered task's authorization, once. Returns the outcome that stands: the first one stored.
+    /// </summary>
+    public async Task<string> UseAsync(string id, string outcome, CancellationToken ct)
+    {
+        var row = await FindAsync(id, ct) ?? throw new InvalidOperationException($"Decision task {id} is gone.");
+        if (row.UsedAt is not null) return row.UsedOutcome!;
+        row.UsedAt = clock.GetUtcNow();
+        row.UsedOutcome = outcome;
+        row.Version++;
+        try
+        {
+            await db.SaveChangesAsync(ct);
+            return outcome;
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            db.ChangeTracker.Clear();
+            return await UseAsync(id, outcome, ct);
+        }
+    }
+
+    /// <summary>Takes back the open questions of one activity of a run.</summary>
+    public async Task CancelActivityAsync(string workflowInstanceId, string activityInstanceId, CancellationToken ct)
+    {
+        var open = await db.Set<DecisionTaskRow>().AsNoTracking()
+            .Where(t => t.WorkflowInstanceId == workflowInstanceId && t.ActivityInstanceId == activityInstanceId &&
+                        t.State == DecisionTaskState.Open)
+            .Select(t => t.Id)
+            .ToListAsync(ct);
+        foreach (var id in open) await CancelAsync(id, ct);
     }
 
     private async Task<bool> CloseAsync(DecisionTaskRow row, DecisionTaskState state, Action<DecisionTaskRow> change,
