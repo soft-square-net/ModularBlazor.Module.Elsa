@@ -82,6 +82,11 @@ internal sealed class FakePlatform : HttpMessageHandler
     /// <summary>The version the post binding pins; null for the latest published one.</summary>
     public int? PostBindingVersion { get; set; }
 
+    /// <summary>With a press, the project's workflow is one NewsRoom's moderator chose; then it also has its end time.</summary>
+    public string? PostBindingPress { get; set; }
+
+    public DateTimeOffset? PostBindingEndsAt { get; set; }
+
     /// <summary>What happens to the post while Content handles a publish call, which then fails.</summary>
     public Action<FakePost>? DuringPublish;
 
@@ -156,7 +161,11 @@ internal sealed class FakePlatform : HttpMessageHandler
             case ("GET", ["api", "newsroom", "projects", var id, "workflow"]):
                 if (!Projects.ContainsKey(Guid.Parse(id))) return NotFound();
                 return PostBinding is { } bound
-                    ? Json(new { definitionId = bound, definitionVersion = PostBindingVersion })
+                    ? Json(new
+                    {
+                        definitionId = bound, definitionVersion = PostBindingVersion, pressId = PostBindingPress,
+                        endsAt = PostBindingEndsAt
+                    })
                     : Conflict("No workflow is bound.");
 
             case ("GET", ["api", "newsroom", "bindings", "resolve"]):

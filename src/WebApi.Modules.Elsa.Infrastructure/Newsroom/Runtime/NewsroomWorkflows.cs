@@ -102,8 +102,8 @@ internal sealed class NewsroomWorkflows(
 
     /// <summary>
     /// Starts the project's workflow unless it exists. Returns the instance id, or null when none starts: the project
-    /// is over, or no workflow is bound to its post kind (NewsRoom reports that on the project, and publishes
-    /// <c>project-binding-available</c> once one is).
+    /// is over, or it has no workflow (NewsRoom reports that on the project, and publishes
+    /// <c>project-binding-available</c> once it has one).
     /// </summary>
     public async Task<string?> StartProjectAsync(ProjectApproved project, CancellationToken ct)
     {
@@ -126,8 +126,7 @@ internal sealed class NewsroomWorkflows(
 
         if (await bindings.ForProjectAsync(project.ProjectId, ct) is not { } choice)
         {
-            logger.LogWarning("No workflow is bound to the post kind of project {ProjectId}; none starts until one is.",
-                project.ProjectId);
+            logger.LogWarning("Project {ProjectId} has no workflow; none starts until it has one.", project.ProjectId);
             return null;
         }
 
@@ -140,7 +139,7 @@ internal sealed class NewsroomWorkflows(
         if (project.PostKind is { } kind) input[ProjectInput.PostKind] = kind;
 
         await StartAsync(id, choice, project.ProjectId, input, parentId: null,
-            new RunSubject(project.ProjectId, project.PostId, project.SectionId), ct);
+            new RunSubject(project.ProjectId, project.PostId, project.SectionId, choice.EndsAt), ct);
         return id;
     }
 
@@ -236,6 +235,9 @@ internal sealed class NewsroomWorkflows(
         RunSubject? subject, CancellationToken ct, bool requireRun = false, RunBindingRow? parent = null,
         Guid? contentId = null)
     {
+        // A chosen workflow is an exact version: never whatever is published by now.
+        if (choice is { PressId: not null, Version: null })
+            throw new RunRefusedException($"Workflow '{choice.DefinitionId}' was chosen without a version.");
         var version = choice.Version is { } number ? VersionOptions.SpecificVersion(number) : VersionOptions.Published;
         var handle = WorkflowDefinitionHandle.ByDefinitionId(choice.DefinitionId, version);
         if (await definitions.FindWorkflowGraphAsync(handle, ct) is not { } graph)
@@ -243,12 +245,18 @@ internal sealed class NewsroomWorkflows(
                 $"Workflow '{choice.DefinitionId}' ({(choice.Version is { } v ? $"version {v}" : "published")}) is bound " +
                 "but this tenant has no such definition.");
 
-        if (RunWorkflows.IsRunWorkflow(graph))
-            await BindAsync(id, handle, subject
-                ?? throw new RunRefusedException($"Workflow '{choice.DefinitionId}' runs for a post's run only."),
-                parent, contentId, ct);
-        else if (requireRun)
+        var run = RunWorkflows.IsRunWorkflow(graph);
+        if (!run && requireRun)
             throw new RunRefusedException($"Workflow '{choice.DefinitionId}' is not a post run's workflow.");
+        if (run && subject is null)
+            throw new RunRefusedException($"Workflow '{choice.DefinitionId}' runs for a post's run only.");
+        // A run workflow is checked against the post's press and bound to the post; a chosen workflow of any other shape
+        // is checked the same way.
+        if (subject is not null && (run || choice.PressId is not null))
+        {
+            var (definition, press) = await CheckAsync(handle, choice, subject, parent, ct);
+            if (run) await BindAsync(id, definition, press, subject, parent, contentId, ct);
+        }
 
         var client = await runtime.CreateClientAsync(id, ct);
         var response = await client.CreateAndRunInstanceAsync(new CreateAndRunWorkflowInstanceRequest
@@ -268,11 +276,12 @@ internal sealed class NewsroomWorkflows(
     }
 
     /// <summary>
-    /// Checks that the workflow may run for the post's press, and writes down what the run works on. The press comes
-    /// from Content; the checks are those of saving and publishing, repeated for what is about to run.
+    /// Checks that the workflow may run for the post's press, and returns both. The press comes from Content; the checks
+    /// are those of saving and publishing, repeated for what is about to run. A chosen workflow must also be a version
+    /// that is no draft, and have been chosen for the press the post is of.
     /// </summary>
-    private async Task BindAsync(string instanceId, WorkflowDefinitionHandle handle, RunSubject subject,
-        RunBindingRow? parent, Guid? contentId, CancellationToken ct)
+    private async Task<(WorkflowDefinition Definition, string PressId)> CheckAsync(WorkflowDefinitionHandle handle,
+        WorkflowChoice choice, RunSubject subject, RunBindingRow? parent, CancellationToken ct)
     {
         var definition = await definitions.FindWorkflowDefinitionAsync(handle, ct)
             ?? throw new RunRefusedException($"Workflow '{handle.DefinitionId}' has no stored definition.");
@@ -286,13 +295,30 @@ internal sealed class NewsroomWorkflows(
                 : throw new RunRefusedException($"Post {subject.PostId} has no press.");
         }
 
+        if (choice.PressId is { } chosenFor)
+        {
+            // The latest version unpublished is a draft, or a definition taken out of use. Earlier versions have been
+            // published and stay choosable.
+            if (definition is { IsLatest: true, IsPublished: false })
+                throw new RunRefusedException(
+                    $"Version {definition.Version} of workflow '{definition.DefinitionId}' is not published.");
+            if (!string.Equals(chosenFor, press, StringComparison.Ordinal))
+                throw new RunRefusedException(
+                    $"Workflow '{definition.DefinitionId}' was chosen for press '{chosenFor}'; the post is of press '{press}'.");
+        }
+
         var label = ElsaPressDefinitions.LabelOf(definition);
         if (label != PressLabel.System && !string.Equals(label, press, StringComparison.Ordinal))
             throw new RunRefusedException(
                 $"Workflow '{definition.DefinitionId}' belongs to press '{label}'; the post is of press '{press}'.");
         if (await pressDefinitions.RefusedAsync(definition.StringData, label != PressLabel.System, ct) is { } why)
             throw new RunRefusedException(why);
+        return (definition, press);
+    }
 
+    /// <summary>Writes down what the run works on.</summary>
+    private async Task BindAsync(string instanceId, WorkflowDefinition definition, string press, RunSubject subject,
+        RunBindingRow? parent, Guid? contentId, CancellationToken ct) =>
         await runs.InStoreAsync(tenant.TenantId!, (store, token) => store.AddAsync(new RunBindingRow
         {
             InstanceId = instanceId,
@@ -306,7 +332,6 @@ internal sealed class NewsroomWorkflows(
             EndsAt = subject.EndsAt,
             CreatedAt = clock.GetUtcNow()
         }, token), ct);
-    }
 
     /// <summary>Wakes every activity of the tenant that waits on the subject. Returns how many runs it made.</summary>
     public async Task<int> SignalAsync(string subject, CancellationToken ct)
