@@ -303,7 +303,7 @@ A `DeskReview` no longer transfers a review whose shift ended; Content returns i
 
 ## API permissions
 
-The API is at `/api/elsa/elsa/api/...`, HTTP workflow triggers at `/api/elsa/workflows/...`. An anonymous request gets `401`. The caller needs a platform grant in the request's tenant; behind that check, Elsa's own permission checks all pass.
+The API is at `/api/elsa/elsa/api/...`, HTTP workflow triggers at `/api/elsa/workflows/...`. An anonymous request gets `401`. The caller needs a platform grant in the request's tenant, **tenant-wide** (or through a platform role); behind that check, Elsa's own permission checks all pass. A grant for one scope, such as a press or a category, opens nothing: Elsa's API cannot limit a call to it.
 
 | Request | Permission |
 |---|---|
