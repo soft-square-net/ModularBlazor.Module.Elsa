@@ -1,0 +1,16 @@
+/* Right-to-left corrections. Every rule needs dir="rtl", so left-to-right pages are unaffected. */
+
+/* The diagram keeps its saved geometry: coordinates are measured from the left, and mirroring would redraw the
+   workflow. Its texts still take their own direction. */
+[dir="rtl"] .x6-graph { direction: ltr; }
+[dir="rtl"] .x6-graph foreignObject div,
+[dir="rtl"] .x6-graph foreignObject span { unicode-bidi: plaintext; }
+
+/* Code is written left to right in every language. */
+[dir="rtl"] .monaco-editor,
+[dir="rtl"] .monaco-diff-editor,
+[dir="rtl"] pre,
+[dir="rtl"] code { direction: ltr; text-align: left; }
+
+/* A tab's count badge sits after its label, which here is to the label's left. */
+[dir="rtl"] .mud-tab-badge .mud-badge.right { left: auto; right: -4px; }
