@@ -20,7 +20,9 @@ internal sealed class ElsaWorkflowPermissionMiddleware(RequestDelegate next)
         }
 
         var permission = RequiredPermission(context.Request.Method, context.Request.Path);
-        if (!await access.HasPermissionAsync(permission, context.RequestAborted))
+        // Tenant-wide: nothing behind this limits a call to a press or a category, so a grant for one of those would
+        // otherwise reach every workflow and run of the tenant.
+        if (!(await access.ScopesAsync(permission, context.RequestAborted)).Contains(AccessScope.Tenant))
         {
             context.Response.StatusCode = StatusCodes.Status403Forbidden;
             return;
