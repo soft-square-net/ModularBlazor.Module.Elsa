@@ -94,10 +94,12 @@ The module subscribes to these integration events through the platform's inbox (
 
 The event records are copied from `NewsRoom.Contracts`; the module references no NewsRoom package.
 
-- **Which workflow.** NewsRoom's bindings say, per post kind and unit (`GET /api/newsroom/projects/{id}/workflow`), with
-  an optional definition version. Without a binding no workflow starts, and no default is assumed: NewsRoom reports a
-  setup error on the project and publishes `project-binding-available` once there is one. To use a
-  [default workflow](#default-workflows), bind the post kind to its id.
+- **Which workflow.** NewsRoom says (`GET /api/newsroom/projects/{id}/workflow`): the one
+  [chosen at the project's approval](../docs/content-workflows.md#workflows-chosen-in-newsroom), or, for a project
+  approved before that choice, its unit's binding for the post kind, with an optional definition version. Without one no
+  workflow starts, and no default is assumed: NewsRoom reports it on the project and publishes
+  `project-binding-available` once there is one. What follows about post kind **bindings** is about those older
+  projects; for new ones, list a [default workflow](#default-workflows) in NewsRoom's post workflows.
 - **The instance** gets the input `projectId`, `postId`, `unitId` (the Section) and `postKind`, and the correlation id
   `newsroom-project:{projectId}`. Activities use these when their own `ProjectId`, `PostId`, `ContentId` or `UnitId`
   input is not set.

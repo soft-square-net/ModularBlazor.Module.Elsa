@@ -3,8 +3,8 @@
 [العربية](content-workflows.ar.md)
 
 The part of the content-type workflows that lives in this module: one engine per tenant, press labels and the press
-filter, the run activities with the questions they ask, and the two default workflows. NewsRoom does not choose or start
-these workflows yet; until it does, they are tried with the [test start](#test-start).
+filter, the run activities with the questions they ask, and the two default workflows. NewsRoom's post workflows
+[choose them](#workflows-chosen-in-newsroom); with an older NewsRoom they are tried with the [test start](#test-start).
 
 It needs a Content whose workflow commands accept the owner's decision on `mark-processed`
 ([Content's workflow runs](https://github.com/soft-square-net/ModularBlazor.Module.Content/blob/main/docs/workflow-runs.md)).
@@ -46,7 +46,7 @@ Authored definitions can be exported and imported; instances cannot be taken alo
    modes would both take the tenant's events.
 6. Set `Elsa:PerTenantDatabases` to `true` on every replica and start them. Check the log for
    `Started the workflow engine of tenant …` for each tenant, and for no error about a tenant's database.
-7. Import the exported definitions into their tenants, publish them, check NewsRoom's bindings against them, and approve
+7. Import the exported definitions into their tenants, publish them, check NewsRoom's post workflows and bindings against them, and approve
    proposals again.
 
 Keep the central database until the tenants are checked. To go back, drain again the same way, stop all replicas and set
@@ -172,6 +172,34 @@ hand-over the new reviewer. A workflow's author places the question and sets its
 - Due times come from Content's processing times (section, else press, else the system default), and are never later
   than the end of the whole post when the run was started with one.
 - If Elsa is down, nothing changes in Content. A restarted engine continues where it stopped.
+
+## Workflows chosen in NewsRoom
+
+Since NewsRoom's post workflows, the moderator who approves a post chooses its workflow. NewsRoom stores the definition,
+the exact version, the post's press and the time the whole post is due, and sends all four with the project's workflow
+(`GET /api/newsroom/projects/{id}/workflow`). When the answer names a press, the engine:
+
+- runs **exactly that version**. Without a version nothing starts;
+- refuses a **draft**: the latest version when it is not published. An earlier version has been published and still runs;
+- refuses it when Content says the post is of **another press** than the one it was chosen for;
+- refuses a definition that is neither the system's nor labelled for the post's press, with the checks of saving and
+  publishing repeated. This covers **every** chosen workflow, not only run workflows;
+- passes the end time to a run workflow: **no task of the run, sub-workflows included, is due after it**. A workflow
+  without run activities binds no run and gets no end time.
+
+A refused start creates no instance and binds nothing. The project stays `Approved`; the reason is in the engine's log,
+and the event is handled as any failed delivery (retried, then dead-lettered).
+
+A project approved before the choice, or a NewsRoom from before it, sends no press. It then starts as before: the unit's
+binding, the latest published version when none is pinned, and no end time. NewsRoom's post workflows list is not read by
+the dry run, which still resolves post bindings.
+
+### Upgrading
+
+Upgrade **Content, then this module, then NewsRoom**. This module works with the older NewsRoom. An older version of this
+module with the newer NewsRoom starts the chosen version but ignores its end time and does not check its press. Before
+upgrading, drain as NewsRoom's README says under "Upgrading to post workflows". No setting of this module and no
+released workflow changes, and there is no database migration.
 
 ## Default workflows
 

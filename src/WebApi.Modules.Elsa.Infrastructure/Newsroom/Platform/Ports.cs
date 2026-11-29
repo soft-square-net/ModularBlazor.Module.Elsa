@@ -7,12 +7,21 @@ namespace soft.square.net.WebApi.Modules.Elsa.Infrastructure.Newsroom.Platform;
 // The small interfaces to NewsRoom: bindings, routing rules, the load per person and the project's state.
 
 /// <summary>A definition to run; <paramref name="Version"/> null means its latest published version.</summary>
-public sealed record WorkflowChoice(string DefinitionId, int? Version = null);
+/// <param name="EndsAt">When the whole post is due, when NewsRoom fixed it at approval.</param>
+/// <param name="PressId">
+/// Set when a moderator chose the workflow for a post of this press: then exactly <paramref name="Version"/> runs, and
+/// only if the definition may run for the press.
+/// </param>
+public sealed record WorkflowChoice(
+    string DefinitionId, int? Version = null, DateTimeOffset? EndsAt = null, string? PressId = null);
 
 /// <summary>NewsRoom's workflow bindings, inherited up the unit tree.</summary>
 public interface IWorkflowBindings
 {
-    /// <summary>The main workflow of a project; null when no unit on its path binds its post kind (a setup error).</summary>
+    /// <summary>
+    /// The main workflow of a project: the one chosen at its approval or, for a project approved before workflows were
+    /// chosen, the one its unit's binding names. Null when it has none (a setup error NewsRoom shows).
+    /// </summary>
     Task<WorkflowChoice?> ForProjectAsync(Guid projectId, CancellationToken ct);
 
     /// <summary>The main workflow a post kind has in a unit; null when none is bound. For a dry run.</summary>
@@ -24,7 +33,9 @@ public interface IWorkflowBindings
 
 internal sealed class HttpWorkflowBindings(PlatformApi api) : IWorkflowBindings
 {
-    private sealed record Resolution(string DefinitionId, int? DefinitionVersion);
+    // EndsAt and PressId come with a chosen workflow only; a NewsRoom from before the choice sends neither.
+    private sealed record Resolution(
+        string DefinitionId, int? DefinitionVersion, DateTimeOffset? EndsAt = null, string? PressId = null);
 
     public Task<WorkflowChoice?> ForProjectAsync(Guid projectId, CancellationToken ct) =>
         ResolveAsync($"/api/newsroom/projects/{projectId:D}/workflow", ct);
@@ -46,7 +57,8 @@ internal sealed class HttpWorkflowBindings(PlatformApi api) : IWorkflowBindings
         if (!answer.IsSuccess)
             throw new PlatformUnavailableException($"GET {path} answered {(int)answer.Status}: {answer.Reason()}");
         var resolution = answer.Read<Resolution>();
-        return new WorkflowChoice(resolution.DefinitionId, resolution.DefinitionVersion);
+        return new WorkflowChoice(
+            resolution.DefinitionId, resolution.DefinitionVersion, resolution.EndsAt, resolution.PressId);
     }
 }
 

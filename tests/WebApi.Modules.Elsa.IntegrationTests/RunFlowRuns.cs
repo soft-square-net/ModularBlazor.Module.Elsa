@@ -351,6 +351,111 @@ public sealed class RunFlowRuns(PostgresServer server) : IAsyncLifetime
         _platform.Commands.ShouldBeEmpty();
     }
 
+    // A workflow a moderator chose
+
+    [Fact]
+    public async Task The_chosen_post_workflow_binds_the_run_with_the_posts_end_time_and_no_task_is_due_after_it()
+    {
+        var ends = DateTimeOffset.UtcNow.AddMinutes(5);
+        Choose(RunWorkflows.Post, 1, "a", ends);
+        _platform.ProcessingMinutes = 600;
+
+        await ProduceAsync();
+
+        var handIn = await AskedAsync(DecisionKinds.HandIn);
+        var binding = (await BindingAsync(Tenants.A, Main)).ShouldNotBeNull();
+        binding.PressId.ShouldBe("a");
+        binding.EndsAt!.Value.ShouldBe(ends, TimeSpan.FromMilliseconds(1));
+        handIn.DueAt.ShouldNotBeNull().ShouldBeLessThanOrEqualTo(ends.AddMilliseconds(1));
+        _platform.Commands.Count(c => c.Type == "bind-run" && c.ContentId is null).ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task Exactly_the_chosen_version_runs_though_a_newer_one_is_published()
+    {
+        await PublishVersionsAsync("two-versions", "a");
+        Choose("two-versions", 1, "a");
+
+        await _replica.ApproveAsync(Tenants.A, _project);
+
+        await Replica.UntilAsync(() => _platform.Count("newsroom/projects") > 0, "the project to be read");
+        var instance = (await _replica.InstancesAsync(Tenants.A)).ShouldHaveSingleItem();
+        instance.Version.ShouldBe(1);
+        // Not a run workflow: it is checked against the press, but nothing is bound to the post.
+        (await BindingAsync(Tenants.A, Main)).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task A_chosen_workflow_of_another_press_or_that_is_a_draft_or_has_no_version_starts_nothing()
+    {
+        // Not run workflows: before a workflow was chosen, nothing checked these against the press.
+        await PublishLabelledAsync("plain-of-b", "b", new WriteLine("b"));
+        await PublishLabelledAsync("plain-of-a", "a", new WriteLine("a"));
+        await PublishLabelledAsync("calls-out", "a", new PublishEvent());
+        await SaveDraftAsync("draft-of-a", "a", new WriteLine("draft"));
+
+        var refused = new (string Definition, int? Version, string Press)[]
+        {
+            ("plain-of-b", 1, "a"),
+            // NewsRoom says the post is of press b; Content says a, whose label the definition has.
+            ("plain-of-a", 1, "b"),
+            (RunWorkflows.Post, 1, "b"),
+            ("calls-out", 1, "a"),
+            ("draft-of-a", 1, "a"),
+            ("plain-of-a", null, "a")
+        };
+        foreach (var (definition, version, press) in refused)
+        {
+            Choose(definition, version, press);
+            await Should.ThrowAsync<RunRefusedException>(
+                () => _replica.ApproveAsync(Tenants.A, _project), $"{definition} v{version} chosen for {press}");
+        }
+
+        // A version nobody has.
+        Choose("plain-of-a", 9, "a");
+        await Should.ThrowAsync<PlatformUnavailableException>(() => _replica.ApproveAsync(Tenants.A, _project));
+
+        (await _replica.InstancesAsync(Tenants.A)).ShouldBeEmpty();
+        (await BindingAsync(Tenants.A, Main)).ShouldBeNull();
+        _platform.Commands.ShouldBeEmpty();
+    }
+
+    private void Choose(string definitionId, int? version, string press, DateTimeOffset? endsAt = null)
+    {
+        _platform.PostBinding = definitionId;
+        _platform.PostBindingVersion = version;
+        _platform.PostBindingPress = press;
+        _platform.PostBindingEndsAt = endsAt;
+    }
+
+    private async Task PublishVersionsAsync(string definitionId, string press)
+    {
+        await PublishLabelledAsync(definitionId, press, new WriteLine("one"));
+        await _replica.InTenantAsync(Tenants.A, async (services, ct) =>
+        {
+            var publisher = services.GetRequiredService<global::Elsa.Workflows.Management.IWorkflowDefinitionPublisher>();
+            var next = (await publisher.GetDraftAsync(definitionId, VersionOptions.Latest, ct))!;
+            next.StringData = services.GetRequiredService<IActivitySerializer>().Serialize(new WriteLine("two"));
+            (await publisher.PublishAsync(next, ct)).Succeeded.ShouldBeTrue();
+            next.Version.ShouldBe(2);
+            return true;
+        });
+    }
+
+    private Task SaveDraftAsync(string definitionId, string press, IActivity root) =>
+        _replica.InTenantAsync(Tenants.A, async (services, ct) =>
+        {
+            var publisher = services.GetRequiredService<global::Elsa.Workflows.Management.IWorkflowDefinitionPublisher>();
+            var definition = await publisher.NewAsync(cancellationToken: ct);
+            definition.DefinitionId = definitionId;
+            definition.Name = definitionId;
+            definition.MaterializerName = global::Elsa.Workflows.Management.Materializers.JsonWorkflowMaterializer.MaterializerName;
+            definition.StringData = services.GetRequiredService<IActivitySerializer>().Serialize(root);
+            definition.CustomProperties = new Dictionary<string, object> { [PressLabel.Property] = press };
+            await publisher.SaveDraftAsync(definition, ct);
+            return true;
+        });
+
     [Fact]
     public async Task A_run_step_does_nothing_in_a_run_the_engine_did_not_bind_whatever_ids_it_is_given()
     {
