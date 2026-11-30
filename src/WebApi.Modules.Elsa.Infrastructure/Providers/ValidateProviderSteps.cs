@@ -25,7 +25,16 @@ internal sealed class ValidateProviderSteps(IActivityVisitor visitor, ProviderDi
         var root = await visitor.VisitAsync(notification.Workflow, cancellationToken);
         var activities = root.Flatten().Select(node => node.Activity).Distinct().ToList();
         var steps = activities.OfType<ProviderActivity>().ToList();
-        if (steps.Count == 0) return;
+        var approvals = activities.OfType<AskUser>().Where(a => a.ApproversOf?.Expression is not null).ToList();
+        if (steps.Count == 0)
+        {
+            foreach (var asking in approvals.Where(a => Text(a.ApproversOf.Expression!.Value) is not null))
+                Add(notification, asking, ApproverSupport.Available
+                    ? "'Approvers of this record' works only in a workflow with steps of the record's module."
+                    : ApproverSupport.OldPlatform);
+            return;
+        }
+
         await directory.RefreshAsync(cancellationToken);
 
         var modules = new HashSet<string>(StringComparer.Ordinal);
@@ -45,6 +54,40 @@ internal sealed class ValidateProviderSteps(IActivityVisitor visitor, ProviderDi
         if (recordTypes.Count > 1)
             notification.ValidationErrors.Add(new WorkflowValidationError(
                 $"A run is about one record; the workflow has steps for {string.Join(" and ", recordTypes)}."));
+
+        foreach (var asking in approvals)
+            if (CheckApprovers(asking, activities, steps, modules, recordTypes) is { } problem)
+                Add(notification, asking, problem);
+    }
+
+    private static void Add(WorkflowDefinitionValidating notification, AskUser asking, string problem)
+    {
+        var name = string.IsNullOrWhiteSpace(asking.Name) ? asking.Id : asking.Name;
+        notification.ValidationErrors.Add(new WorkflowValidationError($"Ask user '{name}': {problem}", asking.Id));
+    }
+
+    /// <summary>What is wrong with a question for the record's approvers; null when nothing is.</summary>
+    private string? CheckApprovers(AskUser asking, IReadOnlyList<IActivity> activities,
+        IReadOnlyList<ProviderActivity> steps, HashSet<string> modules, HashSet<string> recordTypes)
+    {
+        var written = true;
+        var problems = new List<string>();
+        var key = Written(asking.ApproversOf, "Approvers of this record", problems, ref written);
+        if (!written) return problems[0];
+        if (key is null) return null;
+        if (!ApproverSupport.Available) return ApproverSupport.OldPlatform;
+
+        var domain = steps.Select(s => WorkflowDomains.DomainOf(registry.Find(s.Type, s.Version)))
+            .OfType<string>().Distinct().ToList();
+        if (modules.Count != 1 || domain is not [var only])
+            return "'Approvers of this record' works only in a workflow with steps of one module.";
+        var resolution = directory.Resolve(only, modules.Single());
+        if (resolution.Provider is not { } provider) return resolution.Problem;
+        var (_, recordType, why) = ApproverActions.Resolve(key, asking, activities, provider.Provider.Workflows);
+        if (why is not null) return why;
+        return recordTypes.Count == 1 && !recordTypes.Contains(recordType!)
+            ? $"Action '{key}' is for records of type '{recordType}'; this workflow is about {recordTypes.Single()}."
+            : null;
     }
 
     private void Check(ProviderActivity step, IReadOnlyList<IActivity> activities, HashSet<string> modules,

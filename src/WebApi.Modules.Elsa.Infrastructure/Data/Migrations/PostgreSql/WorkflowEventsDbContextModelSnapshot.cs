@@ -113,6 +113,16 @@ namespace soft.square.net.WebApi.Modules.Elsa.Infrastructure.Data.Migrations.Pos
                     b.Property<int?>("AnsweredVersion")
                         .HasColumnType("integer");
 
+                    b.Property<string>("Approvers")
+                        .HasColumnType("text");
+
+                    b.Property<string>("ApproversAction")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<int?>("ApproversActionVersion")
+                        .HasColumnType("integer");
+
                     b.Property<string>("AssigneePermission")
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)");

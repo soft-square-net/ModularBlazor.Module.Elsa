@@ -47,7 +47,10 @@ public sealed class DecisionStore(WorkflowEventsDbContext db, IIntegrationEvents
             Question = JsonSerializer.Serialize(task.Question, JsonSerializerOptions.Web),
             AssigneeUserId = task.Assignee.UserId,
             AssigneeUnitId = AsShiftsWrite(task.Assignee.UnitId),
-            AssigneePermission = task.Assignee.Permission,
+            AssigneePermission = task.Approvers?.Permission ?? task.Assignee.Permission,
+            Approvers = task.Approvers?.Rule,
+            ApproversAction = task.Approvers?.ActionKey,
+            ApproversActionVersion = task.Approvers?.ActionVersion,
             Authorization = task.Authorization,
             DueAt = task.DueAt?.ToUniversalTime(),
             CreatedAt = clock.GetUtcNow(),
@@ -111,6 +114,29 @@ public sealed class DecisionStore(WorkflowEventsDbContext db, IIntegrationEvents
         catch (DbUpdateConcurrencyException)
         {
             db.ChangeTracker.Clear(); // changed by another request first; the next sweep looks again
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Keeps the module's new rule for an open question and tells "My work", whose list follows it. False when the task
+    /// was changed by another request first; what was read is then dropped and has to be read again.
+    /// </summary>
+    public async Task<bool> ChangeApproversAsync(DecisionTaskRow row, string rule, CancellationToken ct)
+    {
+        if (row.State != DecisionTaskState.Open || row.Approvers is null || row.Approvers == rule) return true;
+        var before = row.Assignee.ToWorkItemAssignee();
+        row.Approvers = rule;
+        row.Version++;
+        events.PublishWorkItemAssigned(Snapshot(row, row.ReadQuestion()), before);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+            return true;
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            db.ChangeTracker.Clear();
             return false;
         }
     }
@@ -270,7 +296,15 @@ public sealed class DecisionStore(WorkflowEventsDbContext db, IIntegrationEvents
             .Take(take)
             .ToListAsync(ct);
 
-    private static WorkItemSnapshot Snapshot(DecisionTaskRow row, DecisionQuestion question) =>
+    private static WorkItemSnapshot Snapshot(DecisionTaskRow row, DecisionQuestion question)
+    {
+        var snapshot = Plain(row, question);
+        return row.Approvers is { } rule && ApproverSupport.Available
+            ? RecordApproverRules.WithRule(snapshot, rule)
+            : snapshot;
+    }
+
+    private static WorkItemSnapshot Plain(DecisionTaskRow row, DecisionQuestion question) =>
         new(new WorkItemRef(Module, DecisionTasks.WorkItemType, row.Id),
             question.Titles.TryGetValue("en", out var title) ? title : question.Titles.Values.FirstOrDefault() ?? row.Id,
             row.State switch

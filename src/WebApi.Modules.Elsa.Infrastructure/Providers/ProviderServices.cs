@@ -22,6 +22,7 @@ internal static class ProviderServices
         services.TryAddSingleton<IProviderBoard>(_ => new HostProviderBoard(module));
         services.AddScoped<IActivityProvider, ProviderActivityProvider>();
         services.AddScoped<RecordRuns>();
+        services.AddScoped<RecordApproversClient>();
         services.AddScoped<ProviderSync>();
         services.AddNotificationHandler<ValidateProviderSteps>();
         return services;

@@ -71,6 +71,55 @@ A **signal** step waits for that signal about the run's record. It goes on only 
 confirmed for this run; resuming its bookmark through Elsa's API does nothing. A signal that comes before the run
 reaches the step is kept.
 
+## Approvers of this record
+
+**Ask user** can ask whoever may approve the run's record, in place of one person or a role on a shift. The author writes
+one thing in **Approvers of this record**: the key of an action, for example `approve`. No user, unit, permission or
+expression is written. It needs **platform 1.0.0-preview.14** or later.
+
+**Who may answer:** whoever holds the action's declared decision permission now in one of the units (or other scopes)
+the record's module names, nearest first: through an Organisation position, a shift they are checked in to, or a grant on
+that unit. A grant for the whole tenant and platform roles do not count. People the module excludes (the requester, say)
+cannot answer, also not while acting as someone else.
+
+> Everyone who qualifies sees the question's **title and message** and may open and answer it, also when the module
+> names one person to be told first. Keep private details out of both.
+
+**Who is told** is decided by the platform's "My work": the named person if they qualify, else the nearest level with
+anyone. The others find the question under *I can also decide*. The first answer wins.
+
+**What publishing refuses:** the choice together with a user, unit or role; a computed key; a workflow without steps of
+the module, or with steps of two modules; an action the module does not declare with an approvers route, or for another
+kind of record; and a step that sends this answer to an action with another decision permission. The version is the one
+those steps use, else the highest declared with an approvers route.
+
+**What the engine asks the module** (`POST` to the action's approvers route, as the domain's client, in the run's tenant,
+about the record the run is bound to):
+
+| When | If the module cannot be asked |
+|---|---|
+| Before the question is created | The step waits, says why in the run's journal, and tries again. No question exists yet. |
+| Before an answer is stored, with the person and choice | `503`; nothing is stored. |
+| When someone who holds the permission opens the question | The question opens by what the module said last. |
+
+When the module **refuses** a person's choice, the answer gets `400` (`invalid-answer`, `not-allowed` on `choice`),
+nothing is stored and the question stays open for others. The server log keeps the user and task ids; the run's journal
+does not record a refusal. When the module's answer **changes**, the engine keeps it and tells "My work" again. The
+permission never changes: if the declared action takes another one than when the question was asked, answers get `503`
+until the workflow is cancelled or the module is put back.
+
+Without anyone who qualifies, the question waits, and the journal says *No one can approve this yet*. The journal names
+a level and a number, never people.
+
+**Limits.** A record that moved is noticed when someone who holds the permission opens or answers the question; until
+then "My work" lists it by the earlier answer, but every answer is checked against a fresh one. The engine does not tell
+the requester that nobody can approve: that is for the record's module to show.
+
+**An older platform.** The host does not check which platform a module was built for. On a platform without this feature
+the module itself refuses to publish or run the choice; users and shift roles work as before. Update every host of an
+installation together: "My work" must know the new kind of assignee, and the engine cannot see the platform of another
+host.
+
 ## Notices
 
 The engine subscribes to `#.workflow-signal.v1`. **A notice proves nothing.** The engine takes from it only which
@@ -132,4 +181,4 @@ Table | What it holds
 `workflow_provider_declarations` | Declarations seen, so that workflows still load when a provider is gone.
 
 They are in the tenant's database (schema `elsa_events`); the migration is `ProviderRecordRuns`. Newsroom runs stay in
-`workflow_runs`.
+`workflow_runs`. The migration `RecordApprovers` adds to `decision_tasks` the module's rule and the asked action.

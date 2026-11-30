@@ -7,8 +7,10 @@ using Elsa.Workflows;
 using Elsa.Workflows.Attributes;
 using Elsa.Workflows.Models;
 using Elsa.Workflows.UIHints;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using soft.square.net.WebApi.Contracts.Decisions;
+using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Providers;
 
 namespace soft.square.net.WebApi.Modules.Elsa.Infrastructure.Decisions;
 
@@ -20,8 +22,9 @@ public sealed record AskUserStimulus(string TaskId)
 
 /// <summary>
 /// Asks a person to choose, and optionally to fill in a few fields, then goes on through the outcome named after the
-/// choice. The person is one user, or whoever holds a role on a running shift of a unit when they answer. The question
-/// appears in "My work" and opens as the platform's decision dialog.
+/// choice. The person is one user, whoever holds a role on a running shift of a unit when they answer, or, in a module's
+/// workflow, whoever may approve the run's record (<see cref="ApproversOf"/>). The question appears in "My work" and
+/// opens as the platform's decision dialog.
 /// <para>
 /// One answer wins. The activity takes the answer from the stored task only: resuming its bookmark through Elsa's API
 /// does not answer it. A cancelled activity takes its question back. An answer gives the person no rights: what the
@@ -29,13 +32,20 @@ public sealed record AskUserStimulus(string TaskId)
 /// </para>
 /// </summary>
 [Activity("Platform", "Human tasks",
-    "Asks one person, or whoever holds a role on a running shift of a unit, to choose; goes on through the chosen outcome.",
+    "Asks one person, a role on a running shift of a unit, or the approvers of a module's record to choose; goes on through the chosen outcome.",
     DisplayName = "Ask user")]
 public class AskUser : Activity
 {
     // Elsa 3.9.0's name for the input that marks an activity reached through a loop's backward connection.
     private const string BackwardInput = "BackwardConnection";
     private const string BackwardProperty = "platform.reachedBackward";
+
+    [Input(DisplayName = "Approvers of this record (action key)", Category = "Who",
+        Description = "In a module's workflow only: the key of the action whose approvers are asked, for example approve. " +
+                      "Everyone who may approve this record, in its unit or a unit above, sees the title and message and may answer; " +
+                      "the first answer wins. Keep private details out of both. Leave user id, unit id and role permission empty. " +
+                      "Written here, not computed.")]
+    public Input<string?> ApproversOf { get; set; } = default!;
 
     [Input(DisplayName = "User id", Description = "The one person to ask. Leave empty to ask a role on a shift.", Category = "Who")]
     public Input<string?> UserId { get; set; } = default!;
@@ -101,18 +111,37 @@ public class AskUser : Activity
     internal static string TaskIdOf(ActivityExecutionContext context) =>
         TaskId(TenantOf(context), context.WorkflowExecutionContext.Id, context.Id);
 
-    protected override async ValueTask ExecuteAsync(ActivityExecutionContext context)
+    protected override ValueTask ExecuteAsync(ActivityExecutionContext context)
     {
         if (context.ActivityInput.TryGetValue(BackwardInput, out var backward) && backward is true)
             context.SetProperty(BackwardProperty, true);
+        return AskAsync(context);
+    }
 
+    /// <summary>Asks, or, when a record's approvers cannot be learned now, waits and comes back here.</summary>
+    private async ValueTask AskAsync(ActivityExecutionContext context)
+    {
         var now = context.GetRequiredService<TimeProvider>().GetUtcNow();
+        var approversOf = Text(context, ApproversOf);
         var assignee = new DecisionAssignee
         {
             UserId = Text(context, UserId), UnitId = Text(context, UnitId), Permission = Text(context, RolePermission)
         };
-        if (!assignee.IsValid)
-            throw new InvalidOperationException("Ask user needs a user id, or a unit id and a role permission, and not both.");
+        if (approversOf is null)
+        {
+            if (!assignee.IsValid)
+                throw new InvalidOperationException(
+                    "Ask user needs a user id, or a unit id and a role permission, and not both.");
+        }
+        else if (assignee is not { UserId: null, UnitId: null, Permission: null })
+        {
+            throw new InvalidOperationException(
+                "Ask user asks the approvers of the record, or a user, or a role on a shift: only one.");
+        }
+        else if (!ApproverSupport.Available)
+        {
+            throw new InvalidOperationException(ApproverSupport.OldPlatform);
+        }
 
         var problems = new List<string>();
         var question = AskUserDefinition.Question(
@@ -123,15 +152,31 @@ public class AskUser : Activity
             throw new InvalidOperationException("Ask user cannot ask this: " + string.Join(' ', problems));
 
         var id = TaskIdOf(context);
+        var board = context.GetRequiredService<IDecisionBoard>();
         var task = new NewDecisionTask(id, context.WorkflowExecutionContext.Id,
             context.WorkflowExecutionContext.Workflow.Identity.DefinitionId, context.Id, question, assignee,
             due is { } after ? now + after : null) { ActivityId = Id };
-        task = task with { Question = await Providers.DecisionNotices.AddAsync(context, this, question) };
-        var row = await context.GetRequiredService<IDecisionBoard>()
-            .InStoreAsync(TenantOf(context), (store, ct) => store.CreateAsync(task, ct), context.CancellationToken);
+
+        // A visit that ran before has its task: the module is not asked again.
+        var row = approversOf is null ? null : await board.FindAsync(TenantOf(context), id, context.CancellationToken);
+        var asks = row is null;
+        if (asks && approversOf is not null)
+        {
+            if (await ApproversAsync(context, approversOf) is not { } approvers) return; // waits
+            task = task with { Approvers = approvers };
+        }
+
+        if (asks)
+        {
+            task = task with { Question = await DecisionNotices.AddAsync(context, this, question) };
+            row = await board.InStoreAsync(TenantOf(context), (store, ct) => store.CreateAsync(task, ct),
+                context.CancellationToken);
+        }
+
+        context.ClearBookmarks(); // a wait for the module is over
 
         // The visit ran before and was answered: go straight on.
-        if (row.State == DecisionTaskState.Answered)
+        if (row!.State == DecisionTaskState.Answered)
         {
             await CompleteAsync(context, row);
             return;
@@ -146,9 +191,60 @@ public class AskUser : Activity
             AutoBurn = false,
             AutoComplete = false
         });
-        context.AddExecutionLogEntry("Asked", assignee.UserId is { } user
-            ? $"Asked user {user} (task {id})."
-            : $"Asked the shifts of unit {assignee.UnitId} that grant {assignee.Permission} (task {id}).");
+        context.AddExecutionLogEntry("Asked", task.Approvers is { } asked
+            ? $"Asked the approvers of the record who hold {asked.Permission} (task {id}). " +
+              await board.ToldAsync(TenantOf(context), asked.Rule, context.CancellationToken)
+            : approversOf is not null
+                ? $"Waits for the answer of the record's approvers (task {id})."
+                : assignee.UserId is { } user
+                    ? $"Asked user {user} (task {id})."
+                    : $"Asked the shifts of unit {assignee.UnitId} that grant {assignee.Permission} (task {id}).");
+    }
+
+    /// <summary>
+    /// Who the record's module says may decide, for the run the record started; null after arranging to try again,
+    /// because the module cannot be asked now.
+    /// </summary>
+    private async Task<AskedApprovers?> ApproversAsync(ActivityExecutionContext context, string key)
+    {
+        var tenant = TenantOf(context);
+        var client = context.GetRequiredService<RecordApproversClient>();
+        var run = await client.RunAsync(tenant, context.WorkflowExecutionContext.Id, context.CancellationToken);
+        if (run is null || run.DefinitionId != context.WorkflowExecutionContext.Workflow.Identity.DefinitionId)
+            throw new InvalidOperationException(
+                "'Approvers of this record' works only in the workflow that a module's record started.");
+
+        var directory = context.GetRequiredService<ProviderDirectory>();
+        await directory.RefreshAsync(context.CancellationToken);
+        var resolution = directory.Resolve(run.Domain, run.Module);
+        string problem;
+        if (resolution.Provider is not { } provider)
+        {
+            problem = resolution.Problem!;
+        }
+        else
+        {
+            var (action, recordType, why) = ApproverActions.Resolve(key, this,
+                context.WorkflowExecutionContext.Nodes.Select(n => n.Activity).Distinct().ToList(),
+                provider.Provider.Workflows);
+            if (action is not null && recordType == run.RecordType)
+            {
+                var reply = await client.AskAsync(tenant, run, action.Key, action.Version, null, null,
+                    context.CancellationToken);
+                if (reply.Rule is { } rule && reply.Permission == action.Permission)
+                    return new AskedApprovers(action.Key, action.Version, action.Permission, rule);
+                problem = reply.Problem ?? $"Module '{run.Module}' changed who may approve '{key}' while it was asked.";
+            }
+            else
+            {
+                problem = why ?? $"Action '{key}' is not for records of type '{run.RecordType}'.";
+            }
+        }
+
+        ProviderWait.Wait(context, problem,
+            context.GetRequiredService<IConfiguration>().GetValue(ProviderActivity.RetrySetting, TimeSpan.FromSeconds(30)),
+            AskAsync);
+        return null;
     }
 
     private async ValueTask OnResumeAsync(ActivityExecutionContext context)
