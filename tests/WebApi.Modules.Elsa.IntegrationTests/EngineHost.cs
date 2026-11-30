@@ -136,7 +136,8 @@ internal sealed class Replica : IAsyncDisposable
 
     public static async Task<Replica> StartAsync(
         string database, FakePlatform platform, RecordingMessenger messenger, Dictionary<string, string?>? overrides = null,
-        Action<IModule>? configureElsa = null, Action<IServiceCollection>? configureServices = null)
+        Action<IModule>? configureElsa = null, Action<IServiceCollection>? configureServices = null,
+        Action<IServiceCollection>? configureHost = null)
     {
         var settings = new Dictionary<string, string?>
         {
@@ -162,6 +163,7 @@ internal sealed class Replica : IAsyncDisposable
         host.AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider());
         host.AddSingleton<IConfiguration>(configuration);
         host.AddDecisionTables(database);
+        configureHost?.Invoke(host);
         var provider = host.BuildServiceProvider();
         await using (var scope = provider.CreateTenantScope(Tenants.A))
             await scope.ServiceProvider.GetRequiredService<WorkflowEventsDbContext>().Database.MigrateAsync(Ct);

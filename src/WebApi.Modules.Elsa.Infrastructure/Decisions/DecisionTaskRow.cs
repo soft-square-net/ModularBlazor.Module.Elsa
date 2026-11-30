@@ -25,6 +25,18 @@ public sealed class DecisionTaskRow : ITenantOwned
     public string? AssigneeUserId { get; set; }
     public string? AssigneeUnitId { get; set; }
     public string? AssigneePermission { get; set; }
+
+    /// <summary>
+    /// For a record's approvers: the platform's rule (<c>ApproverRule</c>) as JSON, as the module last gave it; null for
+    /// a user or a shift role. <see cref="AssigneePermission"/> then holds the rule's permission, which never changes.
+    /// </summary>
+    public string? Approvers { get; set; }
+
+    /// <summary>The declared action whose approvers route says who may decide.</summary>
+    public string? ApproversAction { get; set; }
+
+    public int? ApproversActionVersion { get; set; }
+
     public DateTimeOffset? DueAt { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
 
@@ -69,8 +81,12 @@ public sealed class DecisionTaskRow : ITenantOwned
 
     public string? UsedOutcome { get; set; }
 
-    public DecisionAssignee Assignee =>
-        new() { UserId = AssigneeUserId, UnitId = AssigneeUnitId, Permission = AssigneePermission };
+    /// <summary>
+    /// Who may answer. A task for a record's approvers is nobody's on a platform that does not know them.
+    /// </summary>
+    public DecisionAssignee Assignee => Approvers is not { } rule
+        ? new() { UserId = AssigneeUserId, UnitId = AssigneeUnitId, Permission = AssigneePermission }
+        : Decisions.ApproverSupport.Available ? RecordApproverRules.Assignee(rule) : new();
 
     public DecisionQuestion ReadQuestion() =>
         JsonSerializer.Deserialize<DecisionQuestion>(Question, JsonSerializerOptions.Web)
@@ -110,7 +126,13 @@ public sealed record NewDecisionTask(
 
     /// <summary>The asking activity's id in the workflow.</summary>
     public string? ActivityId { get; init; }
+
+    /// <summary>For a record's approvers; <see cref="Assignee"/> is then empty.</summary>
+    public AskedApprovers? Approvers { get; init; }
 }
+
+/// <summary>The declared action whose approvers are asked, and the module's rule for them as JSON.</summary>
+public sealed record AskedApprovers(string ActionKey, int ActionVersion, string Permission, string Rule);
 
 /// <summary>
 /// The post's version when a person last opened an authorizing question (table <c>decision_views</c>): what they decide

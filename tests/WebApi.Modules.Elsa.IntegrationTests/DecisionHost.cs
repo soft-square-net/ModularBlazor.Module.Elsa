@@ -79,6 +79,17 @@ internal sealed class FakeGrants : IGrantStore
     public void Standing(string user, Guid unit, string permission) =>
         Add(user, permission, Scope(unit), GrantSources.Standing, null);
 
+    public void InScope(string user, string scope, string permission) =>
+        Add(user, permission, scope, GrantSources.Standing, null);
+
+    /// <summary>Takes back everything the user holds.</summary>
+    public void Remove(string user)
+    {
+        var kept = _grants.Where(g => g.UserId != user).ToList();
+        _grants.Clear();
+        foreach (var grant in kept) _grants.Add(grant);
+    }
+
     /// <summary>
     /// A unit's scope as Shifts writes it (Organization's <c>UnitScopes.Of</c>): 32 hex digits, no dashes. Never built
     /// from the text a question is asked with, so that the two have to meet on their own.

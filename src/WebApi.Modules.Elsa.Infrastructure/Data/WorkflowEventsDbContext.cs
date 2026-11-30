@@ -52,6 +52,7 @@ public sealed class WorkflowEventsDbContext(DbContextOptions<WorkflowEventsDbCon
             task.Property(t => t.AssigneeUserId).HasMaxLength(128);
             task.Property(t => t.AssigneeUnitId).HasMaxLength(128);
             task.Property(t => t.AssigneePermission).HasMaxLength(200);
+            task.Property(t => t.ApproversAction).HasMaxLength(64);
             task.Property(t => t.State).HasConversion<string>().HasMaxLength(16);
             task.Property(t => t.Choice).HasMaxLength(40);
             task.Property(t => t.AnsweredBy).HasMaxLength(128);

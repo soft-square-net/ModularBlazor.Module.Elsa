@@ -22,6 +22,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using soft.square.net.WebApi.Contracts.Decisions;
 using soft.square.net.WebApi.Contracts.Messaging;
+using soft.square.net.WebApi.Contracts.Security;
 using soft.square.net.WebApi.Contracts.Tenancy;
 using soft.square.net.WebApi.Contracts.Workflows;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Data;
@@ -37,7 +38,7 @@ namespace soft.square.net.WebApi.Modules.Elsa.IntegrationTests;
 /// service are faked; the engine, its API and its database are real.
 /// </summary>
 [Collection(EngineTests.Collection)]
-public sealed class ProviderRuns(PostgresServer postgres) : IAsyncLifetime
+public sealed partial class ProviderRuns(PostgresServer postgres) : IAsyncLifetime
 {
     private const string Definition = "leave-request";
     private const string Record = "leave:request:42";
@@ -72,7 +73,8 @@ public sealed class ProviderRuns(PostgresServer postgres) : IAsyncLifetime
         _replica = await Replica.StartAsync(await postgres.NewDatabaseAsync(Ct), new FakePlatform(),
             new RecordingMessenger(), settings,
             configureServices: services => services.AddHttpClient("workflow-providers")
-                .ConfigurePrimaryHttpMessageHandler(() => _providers));
+                .ConfigurePrimaryHttpMessageHandler(() => _providers),
+            configureHost: services => services.AddSingleton<IGrantStore>(_grants));
         await SyncAsync();
     }
 

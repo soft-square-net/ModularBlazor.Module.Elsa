@@ -47,7 +47,16 @@ internal sealed class FakeProviders : HttpMessageHandler
         get { lock (_gate) return Calls.Where(c => c.Path.StartsWith($"/api/{Module}/", StringComparison.Ordinal)).ToList(); }
     }
 
-    public IReadOnlyList<ProviderCall> Commands => ModuleCalls.Where(c => !c.Path.Contains("/confirm-")).ToList();
+    public IReadOnlyList<ProviderCall> Commands =>
+        ModuleCalls.Where(c => !c.Path.Contains("/confirm-") && !c.Path.EndsWith("/approvers")).ToList();
+
+    public IReadOnlyList<ProviderCall> ApproverCalls => ModuleCalls.Where(c => c.Path.EndsWith("/approvers")).ToList();
+
+    /// <summary>What the approvers route answers; the module declares one only while this is set.</summary>
+    public Func<WorkflowApproversRequest, (HttpStatusCode, object)>? Approvers { get; set; }
+
+    /// <summary>The permission the manifest says deciding "approve" takes.</summary>
+    public string ApprovePermission { get; set; } = DecisionPermission;
 
     /// <summary>The start occurrence the module confirms, keeping the first run id offered.</summary>
     public void Submitted(string occurrence, string record, string definition, string area = "unit:people",
@@ -78,8 +87,15 @@ internal sealed class FakeProviders : HttpMessageHandler
                 {
                     InputSchema = Schema(
                         """{"type":"object","properties":{"note":{"type":"string"},"paid_days":{"type":"integer"}},"required":["note"]}"""),
-                    DecisionPermission = DecisionPermission, DecisionRequired = true
+                    DecisionPermission = ApprovePermission, DecisionRequired = true,
+                    ApproversPath = Approvers is null ? null : "workflow/requests/{id}/approvers"
                 },
+                .. Approvers is null ? Array.Empty<WorkflowActionDefinition>() : [new WorkflowActionDefinition("escalate", 1,
+                    "request", "workflow/requests/{id}/escalate", Titles("Escalate"),
+                    [new WorkflowOutcome("approved", Titles("Approved"))])
+                {
+                    DecisionPermission = "leave.request.escalate", DecisionRequired = true
+                }],
                 new WorkflowActionDefinition("remind", 1, "request", "workflow/requests/{id}/remind", Titles("Remind"),
                     [new WorkflowOutcome("done", Titles("Done"))])
             ],
@@ -135,6 +151,14 @@ internal sealed class FakeProviders : HttpMessageHandler
                 return Occurrences.TryGetValue(asked.Occurrence, out var confirm)
                     ? Answer(HttpStatusCode.OK, confirm(asked))
                     : Answer(HttpStatusCode.NotFound, new { code = WorkflowRefusal.Event });
+            }
+
+            if (parts[6] == "approvers")
+            {
+                if (Approvers is null) return Answer(HttpStatusCode.NotFound, new { title = "no route" });
+                var (said, with) = Approvers(
+                    JsonSerializer.Deserialize<WorkflowApproversRequest>(body, JsonSerializerOptions.Web)!);
+                return Answer(said, with);
             }
 
             var envelope = JsonSerializer.Deserialize<WorkflowCommandEnvelope>(body, JsonSerializerOptions.Web)!;

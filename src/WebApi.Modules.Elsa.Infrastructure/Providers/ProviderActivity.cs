@@ -56,7 +56,6 @@ public abstract class ProviderActivity : Activity
     // Elsa 3.9.0's name for the input that marks an activity reached through a loop's backward connection.
     private const string BackwardInput = "BackwardConnection";
     private const string BackwardProperty = "provider.reachedBackward";
-    private const string WaitingProperty = "provider.waiting";
 
     protected override ValueTask ExecuteAsync(ActivityExecutionContext context)
     {
@@ -101,29 +100,8 @@ public abstract class ProviderActivity : Activity
     /// <summary>
     /// Waits, saying why, and tries again later. The journal gets a line when the reason changes, not at every try.
     /// </summary>
-    private protected void Wait(ActivityExecutionContext context, string reason, TimeSpan after, bool expected = false)
-    {
-        if (context.GetProperty<string>(WaitingProperty) != reason)
-        {
-            context.SetProperty(WaitingProperty, reason);
-            context.AddExecutionLogEntry("Waiting", reason);
-            context.JournalData["Waiting"] = reason;
-            context.GetRequiredService<ILoggerFactory>().CreateLogger(GetType()).Log(
-                expected ? LogLevel.Information : LogLevel.Warning,
-                "Workflow instance {InstanceId} waits at {Activity}: {Reason}",
-                context.WorkflowExecutionContext.Id, Type, reason);
-        }
-
-        foreach (var timer in context.Bookmarks.Where(b => b.Name == SchedulingStimulusNames.Delay).ToArray())
-            context.WorkflowExecutionContext.Bookmarks.Remove(timer);
-        context.CreateBookmark(new CreateBookmarkArgs
-        {
-            BookmarkName = SchedulingStimulusNames.Delay,
-            Stimulus = new DelayPayload(context.GetRequiredService<TimeProvider>().GetUtcNow() + after),
-            Callback = RetryAsync,
-            AutoComplete = false
-        });
-    }
+    private protected void Wait(ActivityExecutionContext context, string reason, TimeSpan after, bool expected = false) =>
+        ProviderWait.Wait(context, reason, after, RetryAsync, expected);
 
     private protected ValueTask RetryAsync(ActivityExecutionContext context) => AdvanceAsync(context);
 

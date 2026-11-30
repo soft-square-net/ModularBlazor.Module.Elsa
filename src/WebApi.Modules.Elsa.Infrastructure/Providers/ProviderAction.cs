@@ -255,6 +255,11 @@ public sealed class ProviderAction : ProviderActivity
         if (task is not { State: DecisionTaskState.Answered, AnsweredBy: { Length: > 0 } person } ||
             task.Choice != choice)
             throw new InvalidOperationException($"Step '{step}' was not answered '{choice}': nobody decided '{action.Key}'.");
+        // An approvers' answer was checked against one permission: it decides only what takes that permission.
+        if (task.Approvers is not null && task.AssigneePermission != action.DecisionPermission)
+            throw new InvalidOperationException(
+                $"Step '{step}' asked who holds '{task.AssigneePermission}'; action '{action.Key}' takes " +
+                $"'{action.DecisionPermission}'.");
         var used = await decisions.InStoreAsync(tenant,
             (store, token) => store.UseAsync(task.Id, commandId, token), context.CancellationToken);
         return used == commandId

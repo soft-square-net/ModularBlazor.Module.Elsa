@@ -183,8 +183,16 @@ internal sealed class ValidateAskUser(IActivityVisitor visitor) : INotificationH
         var user = Given(activity.UserId);
         var unit = Given(activity.UnitId);
         var permission = Given(activity.RolePermission);
-        if (!((user && !unit && !permission) || (!user && unit && permission)))
+        if (Given(activity.ApproversOf))
+        {
+            // Which action, and whether the platform knows approvers, is checked with the provider's steps.
+            if (user || unit || permission)
+                problems.Add("Ask the approvers of the record, or a user, or a role on a shift: only one.");
+        }
+        else if (!((user && !unit && !permission) || (!user && unit && permission)))
+        {
             problems.Add("Give a user id, or a unit id and a role permission, and not both.");
+        }
         if (!Given(activity.Title)) problems.Add("The English title is needed.");
 
         var written = true;
