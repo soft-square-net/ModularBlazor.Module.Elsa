@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Press;
+using soft.square.net.WebApi.Contracts.Runs;
 using soft.square.net.WebApi.Contracts.Security;
 
 namespace soft.square.net.WebApi.Modules.Elsa.Infrastructure;
@@ -39,7 +40,8 @@ internal sealed class ElsaWorkflowPermissionMiddleware(RequestDelegate next, ICo
     /// <summary>
     /// With the press filter behind: the right for the whole tenant passes with the caller's grants as they are; a right
     /// for a press passes with every whole-tenant right taken away, so that the filter holds such a call to its presses.
-    /// Reading runs takes <c>workflow.view</c> or <c>workflow.run</c>; the filter then checks each run.
+    /// Reading runs takes <c>workflow.view</c> or <c>workflow.run</c>; the filter then checks each run, and for a post's
+    /// run also whether the caller may see the post.
     /// </summary>
     private static async Task<bool> FilteredAsync(HttpContext context, IAccessScopes access, string permission)
     {
@@ -55,6 +57,9 @@ internal sealed class ElsaWorkflowPermissionMiddleware(RequestDelegate next, ICo
         }
 
         context.Items[PressAccess.Item] = held;
+        // The filter runs on Elsa's own services: it gets the host's run check with the request. Without one, a press
+        // opens no post's run.
+        context.Items[typeof(IRunRecordAccess)] = context.RequestServices?.GetService(typeof(IRunRecordAccess));
         return true;
     }
 

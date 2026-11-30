@@ -80,6 +80,11 @@ The API needs the right for the **whole tenant**, as before: `workflow.view`, `w
   `workflow.view` **or** `workflow.run`.
 - Whoever holds a workflow right for a press only passes with every whole-tenant right set aside for that call, and the
   filter limits it to those presses. A grant for a category or a section opens nothing.
+- **A post's run also takes the post.** A press holder reads a run that is bound to a post, a content's run included,
+  only when they may see that post. Content decides, through the platform's
+  [run-record check](#a-press-and-a-posts-run); anything but its yes answers `404`.
+- **No post's run is in a press holder's instance list**, or in its count. They open one from the post's **Workflow**
+  panel. Whole-tenant holders see every run, and Content is not asked for them.
 - The filter refuses whatever it does not know: a route that is not in its list is refused for everyone, tenant
   administrators included. What a caller may not read answers `404`; what they may read but not change answers `403`.
 - A press-labelled definition is changed or run only by a holder of that press's right, or of the right for the whole
@@ -91,9 +96,29 @@ The API needs the right for the **whole tenant**, as before: `workflow.view`, `w
 
 | A press holder with | May, for their own press |
 |---|---|
-| `workflow.view` | read its definitions, the shipped `system` definitions and its runs |
+| `workflow.view` | read its definitions, the shipped `system` definitions and its runs (a post's run only if they may see the post) |
 | `workflow.design` | create, change, publish and delete its definitions |
-| `workflow.run` | start its definitions and read its runs |
+| `workflow.run` | start its definitions and read its runs (the same rule for a post's run) |
+
+### A press and a post's run
+
+The filter asks `IRunRecordAccess` about `content:post:{id}` and the post's **main** run, as the caller, with the
+caller's own token. Content answers yes only when the caller may see the post as its pages decide it and the post stores
+that run. So:
+
+- The check only narrows. Without the press's workflow right, seeing the post opens nothing in Elsa.
+- It is asked on **every** call that reads such a run, and nothing is remembered: access that ends, such as a shift,
+  ends the reading with the next call. An open diagram makes many calls, and each costs one request to Content.
+- It fails closed. If Content cannot be asked (`Runs:RecordCheckBaseUrl` unset, Content down or not installed), a press
+  opens no post's run.
+- A run Content has not stored on the post stays closed to press holders: one whose **File the post** step has not
+  succeeded yet, also one waiting for moderation or faulted there, and any further run of the same post. Someone with
+  the whole-tenant right can look at it.
+- The run viewer signs in with its own token, which the platform accepts on Elsa's API and, besides, only on
+  `GET /api/content/run-records/{type}/{id}/runs/{runId}`. A platform host without that rule refuses the check, and a
+  press holder's diagram of a post's run does not open.
+- A run without a post has nothing to ask about, and stays with its press.
+- It decides **whether** a run opens, not what of it: whoever passes reads the whole run through Elsa's API.
 
 ### Who gains and who loses
 

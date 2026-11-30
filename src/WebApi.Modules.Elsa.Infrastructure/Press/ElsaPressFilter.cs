@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -11,6 +12,7 @@ using Microsoft.AspNetCore.Http.Extensions;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Primitives;
+using soft.square.net.WebApi.Contracts.Runs;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Runs;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Shipped;
 
@@ -19,7 +21,8 @@ namespace soft.square.net.WebApi.Modules.Elsa.Infrastructure.Press;
 /// <summary>
 /// In front of Elsa's whole API, after routing and before the endpoint: it sees the route Elsa will run, not just a path.
 /// Refuses by default: a route that is not in <see cref="ElsaPressRoutes"/>, and a request without the caller's press
-/// scopes. What a caller may not read answers 404; what they may read but not change answers 403.
+/// scopes. What a caller may not read answers 404; what they may read but not change answers 403. A caller held to a
+/// press reads a post's run only when they may also see the post, and finds no post's run in a list.
 /// </summary>
 internal sealed class ElsaPressFilter(RequestDelegate next)
 {
@@ -285,18 +288,34 @@ internal sealed class ElsaPressFilter(RequestDelegate next)
         {
             var instance = await context.RequestServices.GetRequiredService<IWorkflowInstanceStore>()
                 .FindAsync(new WorkflowInstanceFilter { Id = instanceId }, Ct) ?? throw Hidden();
+            if (scope.Tenant) return;
+            var binding = await context.RequestServices.GetRequiredService<IRunBindings>()
+                .FindAsync(TenantId, instance.Id, Ct);
             // A run bound to a post is its post's press's, whatever workflow it runs; any other has its workflow's press.
-            var label = (await BindingPressesAsync([instance.Id])).GetValueOrDefault(instance.Id)
-                        ?? await LabelAsync(instance.DefinitionId);
+            var label = binding?.PressId ?? await LabelAsync(instance.DefinitionId);
             // A system workflow's run without a post may be any press's work, so a press's right does not reach it.
-            if (!scope.Tenant && (label is null || label == PressLabel.System || !scope.Presses.Contains(label)))
-                throw Hidden();
+            if (label is null || label == PressLabel.System || !scope.Presses.Contains(label)) throw Hidden();
+            if (binding is not null && !await SeesPostAsync(binding)) throw Hidden();
         }
 
-        private Task<IReadOnlyDictionary<string, string>> BindingPressesAsync(IReadOnlyCollection<string> instanceIds) =>
-            context.RequestServices.GetRequiredService<IRunBindings>().InStoreAsync(
-                context.RequestServices.GetRequiredService<ITenantAccessor>().TenantId!,
-                (store, token) => store.PressesAsync(instanceIds, token), Ct);
+        /// <summary>
+        /// A press's right alone opens no post's run: the caller must also see the post. Content says so, asked as the
+        /// caller about the post's main run, which a content's run belongs to. Anything but its yes is a no. It only
+        /// narrows: it never opens a run the caller's workflow rights do not.
+        /// </summary>
+        private Task<bool> SeesPostAsync(RunBindingRow binding) =>
+            context.Items[typeof(IRunRecordAccess)] is IRunRecordAccess records
+                ? records.MayViewRunAsync(
+                    new RunRecordRef("content", "post", binding.PostId.ToString(CultureInfo.InvariantCulture)),
+                    binding.RootInstanceId, Ct)
+                : Task.FromResult(false);
+
+        private string TenantId => context.RequestServices.GetRequiredService<ITenantAccessor>().TenantId!;
+
+        /// <summary>Which of these runs are bound to a post.</summary>
+        private async Task<HashSet<string>> BoundAsync(IReadOnlyCollection<string> instanceIds) =>
+            (await context.RequestServices.GetRequiredService<IRunBindings>().InStoreAsync(TenantId,
+                (store, token) => store.PressesAsync(instanceIds, token), Ct)).Keys.ToHashSet(StringComparer.Ordinal);
 
         private async Task CheckStoredAsync(string definitionId, PressScope scope)
         {
@@ -449,16 +468,17 @@ internal sealed class ElsaPressFilter(RequestDelegate next)
 
             var instances = route.Touches == Touches.InstanceList;
             var bound = instances
-                ? await BindingPressesAsync(items.OfType<JsonObject>().Select(i => Text(i, "id")).OfType<string>().ToList())
-                : new Dictionary<string, string>();
+                ? await BoundAsync(items.OfType<JsonObject>().Select(i => Text(i, "id")).OfType<string>().ToList())
+                : [];
             var seeing = Scope;
             var visible = new List<JsonNode>();
             foreach (var item in items.ToList())
             {
                 if (item is not JsonObject entry || Text(entry, DefinitionId) is not { } id) continue;
-                var (label, isShipped) = instances && Text(entry, "id") is { } run && bound.TryGetValue(run, out var of)
-                    ? (of, false)
-                    : await DefinitionAsync(id);
+                // No post's run is listed to a press: each would need Content's yes, and the count must not tell of the
+                // others. A press's user opens one from its post.
+                if (instances && (Text(entry, "id") is not { } run || bound.Contains(run))) continue;
+                var (label, isShipped) = await DefinitionAsync(id);
                 if (label is null) continue;
                 if (instances
                         ? label == PressLabel.System || !seeing.Presses.Contains(label)
