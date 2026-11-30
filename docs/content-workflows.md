@@ -48,6 +48,35 @@ COMMIT;
 An earlier version of the module can run on the widened index. Once two tenants have the same definition id and version,
 Elsa's own index cannot be put back.
 
+### Shared definitions
+
+The workflows written in code (`newsroom-post`, `newsroom-content`) are stored once for all tenants, as rows with
+`TenantId = '*'`, and Elsa's tenant filter shows those rows to every tenant. **They are read-only for every tenant.**
+Saving, importing, publishing, retracting, reverting or deleting under such a definition id answers `403`, as does a new
+workflow that takes one of their row ids. This holds with the press filter on and off, and for code that calls Elsa's
+services. To change such a workflow, copy it under a new definition id. Only Elsa's own copy of the code into those rows,
+at each start, writes them. Runs stay per tenant. With one engine per tenant nothing is refused: those rows reach that
+tenant only.
+
+**Earlier versions let a tenant write them.** Whoever held `workflow.design` for a whole tenant could retract or delete
+such a workflow for every tenant, or publish one of their own under its id, which **every tenant then ran**. A start
+repairs a retraction or a deletion of rows, as the populator stores the code again. It does not remove a workflow that
+was added, and it cannot restore a row whose id was taken over (the press filter refused only this last one). At each
+start the engine logs an error naming such rows, and changes nothing. To see them (replace `elsa` if `Elsa:Schema` names
+another schema):
+
+```sql
+SELECT "Id", "DefinitionId", "Version", "TenantId", "MaterializerName", "IsPublished", "CreatedAt"
+FROM elsa."WorkflowDefinitions"
+WHERE ("TenantId" = '*' AND ("MaterializerName" <> 'CLR' OR "Id" <> "DefinitionId" || ':v' || "Version"))
+   OR ("TenantId" IS DISTINCT FROM '*' AND "Id" ~ '^(newsroom-post|newsroom-content):v[0-9]+$');
+```
+
+No row is expected. If there are any, find out who added them and what their runs did (`elsa."WorkflowInstances"`, by
+`DefinitionVersionId`; they ran in each tenant with that tenant's rights). Then, with a backup and every replica stopped,
+delete those rows, and any `elsa."Triggers"` rows that name them in `WorkflowDefinitionVersionId`, and start again. Runs
+that used a deleted row cannot be resumed.
+
 ## One engine per tenant
 
 - PostgreSQL tenant databases only. For a tenant on another database server the engine logs an error when the tenant is
