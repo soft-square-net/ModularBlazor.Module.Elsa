@@ -1,3 +1,14 @@
+/* The note to workflow authors (AuthorNotice), in either direction. */
+.author-notice {
+    position: fixed; z-index: 1200; bottom: 12px; inset-inline-start: 50%; transform: translateX(-50%);
+    display: flex; gap: 12px; align-items: center; max-width: min(720px, calc(100vw - 32px)); padding: 8px 12px;
+    background: var(--mud-palette-surface, #fff); color: var(--mud-palette-text-primary, #222); font-size: .875rem;
+    border: 1px solid var(--mud-palette-warning, #b26a00); border-inline-start-width: 4px; border-radius: 6px;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, .2);
+}
+[dir="rtl"] .author-notice { transform: translateX(50%); }
+.author-notice button { border: 0; background: transparent; color: inherit; font-size: 1.25rem; line-height: 1; cursor: pointer; }
+
 /* Right-to-left corrections. Every rule needs dir="rtl", so left-to-right pages are unaffected. */
 
 /* The diagram keeps its saved geometry: coordinates are measured from the left, and mirroring would redraw the

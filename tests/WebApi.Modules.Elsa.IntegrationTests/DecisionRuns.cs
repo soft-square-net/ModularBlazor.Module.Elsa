@@ -32,6 +32,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using soft.square.net.WebApi.Contracts.Decisions;
 using soft.square.net.WebApi.Contracts.Runs;
+using soft.square.net.WebApi.Contracts.Security;
 using soft.square.net.WebApi.Contracts.Tenancy;
 using soft.square.net.WebApi.Data.Messaging;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure;
@@ -298,10 +299,16 @@ public class DecisionRuns(PostgresServer server) : IAsyncLifetime
         // Its whole shape, so that adding a field to it is a decision.
         using var document = JsonDocument.Parse(json);
         document.RootElement.EnumerateObject().Select(p => p.Name)
-            .ShouldBe(["runId", "status", "startedAt", "finishedAt", "steps", "truncated"]);
+            .ShouldBe(["runId", "status", "startedAt", "finishedAt", "steps", "truncated", "endsAt", "diagram"]);
         document.RootElement.GetProperty("steps")[0].EnumerateObject().Select(p => p.Name)
-            .ShouldBe(["name", "kind", "status", "startedAt", "completedAt"]);
+            .ShouldBe(["name", "type", "kind", "status", "startedAt", "completedAt", "dueAt"]);
         timeline.Steps[0].Kind.ShouldBe("Ask user");
+        timeline.Steps[0].Type.ShouldBe("Platform.AskUser");
+        timeline.Steps[0].Name.ShouldBe("Editor decides"); // a name the author chose
+        // A waiting step is due when its question is; a finished one has no due time. This run was bound to no record,
+        // so it has no end, and a reader that names no caller is offered no diagram.
+        waiting.Steps[0].DueAt.ShouldNotBeNull().ShouldBe((await RowAsync(task)).DueAt!.Value);
+        (timeline.Steps[0].DueAt, timeline.EndsAt, timeline.Diagram).ShouldBe((null, null, false));
         (await TimelineAsync("no-such-run")).ShouldBeNull();
         (await TimelineAsync(run, Tenants.B)).ShouldBeNull();
     }
@@ -332,11 +339,57 @@ public class DecisionRuns(PostgresServer server) : IAsyncLifetime
         })
             (await api.GetAsync(address, "viewer")).Status.ShouldBe(HttpStatusCode.NotFound, address);
 
+        // The diagram: this host knows no grants and serves no Studio.
+        seen.Text.ShouldContain("\"diagram\":false");
         records.Asked.ShouldNotContain("rogue:post:42");
         (await api.GetAsync($"runs/{run}/timeline?record=content:post:42", user: null)).Status
             .ShouldBe(HttpStatusCode.Unauthorized);
         (await api.GetAsync($"runs/{run}/timeline?record=content:post:42", "viewer", Tenants.B)).Status
             .ShouldBe(HttpStatusCode.NotFound);
+    }
+
+    [Theory]
+    [InlineData("tenant", true, true)]
+    [InlineData("tenant", false, false)] // Studio is not served
+    [InlineData("press:a", true, false)] // a right for a press gives nothing while the press filter is off
+    [InlineData(null, true, false)]
+    public async Task TheTimelineOffersTheDiagramOnlyToAWorkflowRightHolderWhereStudioIsServed(
+        string? scope, bool served, bool offered)
+    {
+        var (run, _) = await StartAsync(AskOneUser("uma"));
+        var records = new FakeRunRecords();
+        records.Visible.Add(("content:post:42", run));
+        await using var api = await StartApiAsync(records, services =>
+        {
+            services.AddSingleton<IAccessScopes>(new Holder(scope));
+            services.AddSingleton<IElsaStudio>(new Studio(served));
+        });
+
+        var seen = await api.GetAsync($"runs/{run}/timeline?record=content:post:42", "viewer");
+
+        seen.Status.ShouldBe(HttpStatusCode.OK, seen.Text);
+        seen.Text.ShouldContain(offered ? "\"diagram\":true" : "\"diagram\":false");
+    }
+
+    private sealed record Studio(bool Served) : IElsaStudio
+    {
+        public Task<bool> IsServedAsync(CancellationToken ct) => Task.FromResult(Served);
+    }
+
+    /// <summary>Holds every workflow permission in one scope, or in none.</summary>
+    private sealed record Holder(string? Scope) : IAccessScopes
+    {
+        public string? UserId => "viewer";
+        public Task<bool> HasPermissionAsync(string permission, CancellationToken ct = default) =>
+            Task.FromResult(Scope is not null);
+        public Task<bool> HasPermissionAsync(string permission, IReadOnlyCollection<string> resourceScopes,
+            CancellationToken ct = default) => Task.FromResult(Scope is not null);
+        public Task<IReadOnlyList<string>> ScopesAsync(string permission, CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyList<string>>(Scope is null ? [] : [Scope]);
+        public Task<IReadOnlyCollection<string>> PermissionsAsync(CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyCollection<string>>([]);
+        public Task<bool> UserHasPermissionAsync(string userId, string permission,
+            IReadOnlyCollection<string> resourceScopes, CancellationToken ct = default) => Task.FromResult(false);
     }
 
     // The run viewer
@@ -487,7 +540,7 @@ public class DecisionRuns(PostgresServer server) : IAsyncLifetime
 
     // The module's own routes, over HTTP
 
-    private async Task<Api> StartApiAsync(IRunRecordAccess records)
+    private async Task<Api> StartApiAsync(IRunRecordAccess records, Action<IServiceCollection>? more = null)
     {
         var builder = WebApplication.CreateSlimBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
@@ -505,6 +558,7 @@ public class DecisionRuns(PostgresServer server) : IAsyncLifetime
             return tenant;
         });
         builder.Services.AddHttpContextAccessor();
+        more?.Invoke(builder.Services);
         var app = builder.Build();
         app.UseAuthentication();
         app.UseAuthorization();

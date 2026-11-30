@@ -53,6 +53,12 @@ without a translation, or on a translation no longer used.
 dotnet test studio/ElsaStudio.Host.Tests
 ```
 
+## What authors are told
+
+The names given to a workflow's steps appear in a post's run timeline, which everyone who may see the post can read. On
+the workflow definition pages the host says so, in English or Arabic, until the note is closed (`AuthorNotice`). Studio's
+display texts are not in the timeline.
+
 ## Run viewer
 
 `/studio/elsa/workflows/instances/<run id>/view?tenant=<tenant>&viewer=1` shows one run, without Studio's bar and menu.
@@ -63,7 +69,9 @@ The app then signs in as `elsa-viewer`, which has only the `elsa.view` scope:
 - every call still needs the user's workflow permission. The viewer adds no right.
 
 It shows a run's definition, state, inputs and outputs, so it is for holders of a workflow permission. Others who may see
-a run's record get the trimmed timeline instead (`GET /api/elsa/runs/{id}/timeline?record=...`).
+a run's record get the trimmed timeline instead (`GET /api/elsa/runs/{id}/timeline?record=...`). ContentDesigner's
+**Workflow** panel opens this page in a window, and shows its button only where the timeline answers `diagram: true`.
+Hiding that button restricts nothing.
 
 The gate does not limit a viewer to one run, and the same user can still sign in with another client.
 

@@ -38,12 +38,15 @@ public sealed class PressFilterRuns(PostgresServer postgres, ITestOutputHelper o
     /// <summary>The same scopes for view, design and run.</summary>
     private sealed record Caller(string[] Scopes, string? Client = null) : IAccessScopes
     {
+        /// <summary>Scopes per permission, for a caller whose three permissions differ; others have none.</summary>
+        public Dictionary<string, string[]>? Per { get; init; }
+
         public string? UserId => "user";
         public Task<bool> HasPermissionAsync(string permission, CancellationToken ct = default) => Task.FromResult(Scopes.Length > 0);
         public Task<bool> HasPermissionAsync(string permission, IReadOnlyCollection<string> resourceScopes, CancellationToken ct = default) =>
             Task.FromResult(Scopes.Contains("tenant") || resourceScopes.Any(Scopes.Contains));
         public Task<IReadOnlyList<string>> ScopesAsync(string permission, CancellationToken ct = default) =>
-            Task.FromResult<IReadOnlyList<string>>(Scopes);
+            Task.FromResult<IReadOnlyList<string>>(Per is null ? Scopes : Per.GetValueOrDefault(permission) ?? []);
         public Task<IReadOnlyCollection<string>> PermissionsAsync(CancellationToken ct = default) =>
             Task.FromResult<IReadOnlyCollection<string>>([]);
         public Task<bool> UserHasPermissionAsync(string userId, string permission, IReadOnlyCollection<string> resourceScopes, CancellationToken ct = default) =>
@@ -252,6 +255,65 @@ public sealed class PressFilterRuns(PostgresServer postgres, ITestOutputHelper o
         // The same user with the designer's client is not touched by the gate.
         var designer = new Caller(["tenant"], "elsa-studio");
         (await world.SaveAsync(designer, "from-designer", null)).Status.ShouldBeInRange(200, 299);
+    }
+
+    /// <summary>
+    /// The timeline's diagram flag is a promise about Elsa's API: true exactly where the viewer can read the run and its
+    /// workflow, and the activity executions the viewer asks for with a POST, through the permission check and the press
+    /// filter. Every mix of view, run and design scopes, on runs of each kind.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task The_timeline_offers_the_diagram_exactly_where_Elsa_lets_the_viewer_read(bool filter)
+    {
+        await using var world = await World.StartAsync(postgres, runs: true, filter: filter);
+        await world.Replica.WaitUntilSuspendedAsync(Tenants.A, world.Instances.Count);
+        // A post's run of a tenant-made system workflow: its press is the run's binding's.
+        var bound = await world.CallAsync(Admin, "POST", "/elsa/api/workflow-definitions/sys-flow/execute", "{}");
+        bound.Status.ShouldBeInRange(200, 299, bound.Text);
+        var all = (await world.Replica.InstancesAsync(Tenants.A)).ToDictionary(i => i.Id);
+        var boundRun = all.Values.Single(i => i.DefinitionId == "sys-flow" && i.Id != world.Instances["sys-flow"]).Id;
+        await world.Replica.InTenantAsync(Tenants.A, (services, ct) =>
+            services.GetRequiredService<IRunBindings>().InStoreAsync(Tenants.A, (store, token) => store.AddAsync(
+                new RunBindingRow
+                {
+                    InstanceId = boundRun, RootInstanceId = boundRun, PressId = "a", PostId = 42,
+                    DefinitionId = "sys-flow", CreatedAt = DateTimeOffset.UtcNow
+                }, token), ct));
+        var runs = world.Instances.Values.Append(boundRun).ToList();
+        string[][] choices = [[], ["tenant"], ["press:a"], ["press:b"]];
+        var offered = 0;
+
+        foreach (var view in choices)
+        foreach (var run in choices)
+        foreach (var design in (string[][])[[], ["tenant"]])
+        {
+            var caller = new Caller([])
+                { Per = new() { ["workflow.view"] = view, ["workflow.run"] = run, ["workflow.design"] = design } };
+            var access = await PressAccess.OfAsync(caller, Ct);
+            foreach (var id in runs)
+            {
+                var instance = await world.CallAsync(caller, "GET", $"/elsa/api/workflow-instances/{id}");
+                var graph = await world.CallAsync(caller, "GET",
+                    $"/elsa/api/workflow-definitions/by-id/{all[id].DefinitionVersionId}");
+                var report = await world.CallAsync(caller, "POST", "/elsa/api/activity-executions/report",
+                    $"{{\"workflowInstanceId\":\"{id}\",\"activityNodeIds\":[]}}");
+                var allowed = instance.Status is >= 200 and < 300 && graph.Status is >= 200 and < 300 &&
+                              report.Status is >= 200 and < 300;
+
+                var timeline = await world.Replica.InTenantAsync(Tenants.A, (services, ct) =>
+                    services.GetRequiredService<RunTimelineReader>().ReadAsync(id, ct, new RunViewer(access, filter)));
+
+                timeline.ShouldNotBeNull().Diagram.ShouldBe(allowed,
+                    $"filter {filter}, view [{string.Join(' ', view)}], run [{string.Join(' ', run)}], " +
+                    $"design [{string.Join(' ', design)}], {all[id].DefinitionId}{(id == boundRun ? " (bound to a)" : "")}: " +
+                    $"run {instance.Status}, workflow {graph.Status}, report {report.Status}");
+                if (allowed) offered++;
+            }
+        }
+
+        offered.ShouldBeGreaterThan(0);
     }
 
     [Fact]
