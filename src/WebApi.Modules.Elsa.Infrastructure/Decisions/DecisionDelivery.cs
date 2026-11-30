@@ -125,6 +125,8 @@ internal sealed class DecisionDelivery(
     /// <summary>The current tenant's unsettled tasks. One that fails does not stop the others.</summary>
     public async Task SweepAsync(CancellationToken ct)
     {
+        await RewriteUnitsAsync(ct);
+
         var now = clock.GetUtcNow();
         var answeredBefore = now - settings.GetValue(RetryAfterSetting, TimeSpan.FromSeconds(10));
         foreach (var row in await board.InStoreAsync(tenant.TenantId!,
@@ -143,6 +145,22 @@ internal sealed class DecisionDelivery(
                     if (await StateAsync(row, ct) != DecisionRunState.Waiting)
                         await board.CancelAsync(tenant.TenantId!, row.Id, ct);
                 });
+            if (page.Count < Batch) return;
+            after = page[^1].Id;
+        }
+    }
+
+    /// <summary>Open questions nobody could be found for, because of how their unit is written.</summary>
+    private async Task RewriteUnitsAsync(CancellationToken ct)
+    {
+        var after = "";
+        while (true)
+        {
+            var page = await board.InStoreAsync(tenant.TenantId!,
+                (store, token) => store.OpenWithDashedUnitAsync(after, Batch, token), ct);
+            foreach (var row in page)
+                await TryAsync(row, () => board.InStoreAsync(tenant.TenantId!,
+                    (store, token) => store.RewriteUnitAsync(row.Id, token), ct));
             if (page.Count < Batch) return;
             after = page[^1].Id;
         }

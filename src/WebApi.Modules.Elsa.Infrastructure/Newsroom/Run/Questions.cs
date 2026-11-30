@@ -162,7 +162,7 @@ public sealed class AskToHandOver : RunDecisionActivity
             return Ask.Not(OnPost(binding, Events.Subjects.Unit(unit)).Until(Soon(context)));
         }
 
-        return new Ask(new DecisionAssignee { UnitId = unit.ToString("D"), Permission = Permission }, null)
+        return new Ask(new DecisionAssignee { UnitId = unit.ToString("N"), Permission = Permission }, null)
         {
             UnitId = unit, NewReviewer = picked.UserId
         };
@@ -219,7 +219,7 @@ public sealed class AskToPublish : RunDecisionActivity
     {
         if (!Open(post)) return Task.FromResult(Ask.Not(WaitStep.Done(Without(post))));
         var unit = post.UnitId ?? binding.SectionId;
-        return Task.FromResult(new Ask(new DecisionAssignee { UnitId = unit.ToString("D"), Permission = Permission }, null)
+        return Task.FromResult(new Ask(new DecisionAssignee { UnitId = unit.ToString("N"), Permission = Permission }, null)
         {
             UnitId = unit
         });
@@ -276,7 +276,7 @@ public sealed class AskToTakeDown : RunDecisionActivity
         if (post is not { State: "Published", PublishedAt: { } publication })
             return Task.FromResult(Ask.Not(WaitStep.Done(NotNeeded)));
         var unit = post.UnitId ?? binding.SectionId;
-        return Task.FromResult(new Ask(new DecisionAssignee { UnitId = unit.ToString("D"), Permission = Permission }, null)
+        return Task.FromResult(new Ask(new DecisionAssignee { UnitId = unit.ToString("N"), Permission = Permission }, null)
         {
             UnitId = unit, Publication = publication
         });

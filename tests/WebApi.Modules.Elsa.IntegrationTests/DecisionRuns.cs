@@ -31,8 +31,10 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using soft.square.net.WebApi.Contracts.Decisions;
+using soft.square.net.WebApi.Contracts.Messaging;
 using soft.square.net.WebApi.Contracts.Runs;
 using soft.square.net.WebApi.Contracts.Security;
+using soft.square.net.WebApi.Contracts.WorkItems;
 using soft.square.net.WebApi.Contracts.Tenancy;
 using soft.square.net.WebApi.Data.Messaging;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure;
@@ -47,7 +49,10 @@ namespace soft.square.net.WebApi.Modules.Elsa.IntegrationTests;
 public class DecisionRuns(PostgresServer server) : IAsyncLifetime
 {
     private const string Definition = "ask-flow";
+    /// <summary>As a run's <c>unitId</c> variable writes it: with dashes.</summary>
     private const string Unit = "7f1d2c3b-1111-2222-3333-444455556666";
+
+    private static readonly Guid UnitId = Guid.Parse(Unit);
     private const string Secret = "a-note-nobody-else-sees";
 
     private readonly FakePlatform _platform = new();
@@ -128,17 +133,21 @@ public class DecisionRuns(PostgresServer server) : IAsyncLifetime
     [Fact]
     public async Task ARoleIsWhoeverHoldsItOnARunningShiftOfTheUnitNowAndTheFirstAnswerWins()
     {
-        _grants.OnShift("anna", Unit, "content.review");
-        _grants.OnShift("bert", Unit, "content.review");
-        _grants.OnShift("ended", Unit, "content.review", until: DateTimeOffset.UtcNow.AddMinutes(-1));
-        _grants.OnShift("other-unit", Guid.NewGuid().ToString(), "content.review");
-        _grants.OnShift("other-role", Unit, "content.write");
-        _grants.Standing("standing", Unit, "content.review");
+        _grants.OnShift("anna", UnitId, "content.review");
+        _grants.OnShift("bert", UnitId, "content.review");
+        _grants.OnShift("ended", UnitId, "content.review", until: DateTimeOffset.UtcNow.AddMinutes(-1));
+        _grants.OnShift("other-unit", Guid.NewGuid(), "content.review");
+        _grants.OnShift("other-role", UnitId, "content.write");
+        _grants.Standing("standing", UnitId, "content.review");
         var (run, task) = await StartAsync(Ask(ask =>
         {
             ask.UnitId = new Input<string?>(Unit);
             ask.RolePermission = new Input<string?>("content.review");
         }, fields: null));
+
+        // Asked with dashes, kept and told to "My work" as the shift grants write the unit: both compare it as text.
+        (await RowAsync(task)).AssigneeUnitId.ShouldBe(UnitId.ToString("N"));
+        (await WorkItemsAsync()).ShouldHaveSingleItem().UnitId.ShouldBe(UnitId.ToString("N"));
 
         foreach (var outsider in new[] { "ended", "other-unit", "other-role", "standing" })
         {
@@ -155,6 +164,54 @@ public class DecisionRuns(PostgresServer server) : IAsyncLifetime
         (await TimelineAsync(run))!.Steps.Select(s => s.Name)
             .ShouldBe(["Editor decides", winner.Choice == "approve" ? "Approved" : "Rejected"]);
         (await OutboxAsync()).Count.ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task AQuestionStoredWithADashedUnitReachesItsShiftAndNobodyElseAfterTheSweep()
+    {
+        _grants.OnShift("anna", UnitId, "content.review");
+        _grants.OnShift("other-unit", Guid.NewGuid(), "content.review");
+        _grants.OnShift("other-role", UnitId, "content.write");
+        _grants.Standing("standing", UnitId, "content.review");
+        var (run, task) = await StartAsync(AskRole(Unit));
+        await StoredAsBeforeAsync(task, Unit);
+        (await GetAsync("anna", task)).Status.ShouldBe(404, "as before: nobody matches the dashed unit");
+        var told = (await WorkItemsAsync()).Count;
+
+        await SweepAsync(); // at once: not only after the grace that open questions are otherwise given
+
+        var row = await RowAsync(task);
+        (row.AssigneeUnitId, row.State).ShouldBe((UnitId.ToString("N"), DecisionTaskState.Open));
+        var items = await WorkItemsAsync();
+        items.Count.ShouldBe(told + 1);
+        var item = items.MaxBy(i => i.Sequence)!;
+        (item.UnitId, item.State, item.Sequence).ShouldBe((UnitId.ToString("N"), DecisionTasks.OpenState, row.Version));
+        item.Assignee.ShouldBe(WorkItemAssignee.Role("content.review"));
+        await SweepAsync();
+        (await WorkItemsAsync()).Count.ShouldBe(told + 1, "told once");
+
+        foreach (var outsider in new[] { "other-unit", "other-role", "standing" })
+        {
+            (await GetAsync(outsider, task)).Status.ShouldBe(404, outsider);
+            (await AnswerAsync(outsider, task, "approve", null)).Status.ShouldBe(404, outsider);
+        }
+
+        (await GetAsync("anna", task)).Task!.CanAnswer.ShouldBeTrue();
+        (await AnswerAsync("anna", task, "approve", null)).Status.ShouldBe(200);
+        await FinishesAsync(run);
+    }
+
+    [Fact]
+    public async Task AUnitThatIsNoGuidIsLeftAsWritten()
+    {
+        var (_, task) = await StartAsync(AskRole("desk-news"));
+        var version = (await RowAsync(task)).Version;
+
+        await SweepAsync();
+
+        var row = await RowAsync(task);
+        (row.AssigneeUnitId, row.Version).ShouldBe(("desk-news", version));
+        (await WorkItemsAsync()).ShouldHaveSingleItem().UnitId.ShouldBe("desk-news");
     }
 
     [Fact]
@@ -434,6 +491,12 @@ public class DecisionRuns(PostgresServer server) : IAsyncLifetime
 
     // The workflows
 
+    private static Flowchart AskRole(string unit) => Ask(ask =>
+    {
+        ask.UnitId = new Input<string?>(unit);
+        ask.RolePermission = new Input<string?>("content.review");
+    }, fields: null);
+
     private static Flowchart AskOneUser(string user) =>
         Ask(ask => ask.UserId = new Input<string?>(user), fields:
             """{"type":"object","properties":{"note":{"type":"string","maxLength":200}},"required":["note"]}""");
@@ -539,6 +602,18 @@ public class DecisionRuns(PostgresServer server) : IAsyncLifetime
 
     private Task<List<OutboxMessage>> OutboxAsync() =>
         DatabaseAsync(db => db.Set<OutboxMessage>().AsNoTracking().ToListAsync(Ct));
+
+    /// <summary>The work items the module told of, as "My work" receives them.</summary>
+    private async Task<List<WorkItemSnapshot>> WorkItemsAsync() =>
+        (await OutboxAsync())
+        .Select(m => JsonSerializer.Deserialize<IntegrationEnvelope>(m.Envelope, JsonSerializerOptions.Web)!)
+        .Select(e => e.Data.GetProperty("item").Deserialize<WorkItemSnapshot>(JsonSerializerOptions.Web)!)
+        .ToList();
+
+    /// <summary>The row as the module stored it before it wrote units as the shifts do.</summary>
+    private Task<int> StoredAsBeforeAsync(string task, string unit) =>
+        DatabaseAsync(db => db.Set<DecisionTaskRow>().Where(t => t.Id == task)
+            .ExecuteUpdateAsync(set => set.SetProperty(t => t.AssigneeUnitId, unit), Ct));
 
     private async Task UntilStateAsync(string task, DecisionTaskState state)
     {

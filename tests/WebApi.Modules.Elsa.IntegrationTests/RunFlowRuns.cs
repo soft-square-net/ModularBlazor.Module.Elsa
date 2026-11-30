@@ -65,7 +65,7 @@ public sealed class RunFlowRuns(PostgresServer server) : IAsyncLifetime
         _platform.Rota.Add(new RotaMember(Reviewer, "reviewer", false, now, null));
         _platform.Rota.Add(new RotaMember("lee", "lead", true, now, null));
         _platform.Members.Add(new UnitMember("mona", "manager"));
-        _grants.OnShift(Publisher, Section.ToString("D"), "content.publish");
+        _grants.OnShift(Publisher, Section, "content.publish");
         _database = await server.NewDatabaseAsync(Ct);
         _replica = await StartReplicaAsync();
         await _replica.Engine.ImportShippedAsync(Tenants.A, Ct);
@@ -159,7 +159,7 @@ public sealed class RunFlowRuns(PostgresServer server) : IAsyncLifetime
         _platform.Rota.RemoveAll(m => m.UserId == Reviewer);
         var theirs = new FakeShift { Id = 2, UnitId = Section, Rota = [new(Reviewer, "reviewer", false, DateTimeOffset.UtcNow, null)] };
         _platform.Shifts.Add(theirs);
-        _grants.OnShift("tara", Section.ToString("D"), "content.transfer");
+        _grants.OnShift("tara", Section, "content.transfer");
         await ProduceAsync();
         await AnswerAsync(DecisionKinds.HandIn, Writer, "hand-in");
         var review = await AskedAsync(DecisionKinds.Review);
