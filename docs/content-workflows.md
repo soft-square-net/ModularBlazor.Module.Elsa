@@ -130,6 +130,10 @@ tasks. Web request activities are refused for every author while the filter is o
 
 ## Runs and their activities
 
+**Step names are not private.** A post's [run timeline](../src/README.md#decision-tasks-the-run-timeline-and-the-viewer),
+shown in ContentDesigner's **Workflow** panel, gives the names you give your steps to everyone who may see the post.
+Write nothing in a step's name that they should not read. The shipped workflows' internal step names are not shown.
+
 A **run** is the engine's record that a workflow instance works on one post of one press in one tenant. It is written
 when the engine starts the instance, never from a request or an input. A workflow with a run activity is a run workflow.
 

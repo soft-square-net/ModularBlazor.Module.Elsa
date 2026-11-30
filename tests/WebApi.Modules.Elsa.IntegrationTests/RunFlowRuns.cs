@@ -371,6 +371,36 @@ public sealed class RunFlowRuns(PostgresServer server) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task The_posts_timeline_says_when_it_and_each_waiting_step_are_due_and_nothing_of_who_or_what_was_answered()
+    {
+        var ends = DateTimeOffset.UtcNow.AddMinutes(30);
+        Choose(RunWorkflows.Post, 1, "a", ends);
+        _platform.ProcessingMinutes = 600;
+        await ProduceAsync();
+        await AnswerAsync(DecisionKinds.HandIn, Writer, "hand-in");
+        await AnswerAsync(DecisionKinds.Review, Reviewer, "return", new { reason = "a-reason-nobody-else-sees" });
+        var again = await AskedAsync(DecisionKinds.HandIn);
+
+        var timeline = (await _replica.InTenantAsync(Tenants.A,
+            (services, ct) => services.GetRequiredService<RunTimelineReader>().ReadAsync(Main, ct))).ShouldNotBeNull();
+
+        timeline.EndsAt.ShouldNotBeNull().ShouldBe(ends, TimeSpan.FromMilliseconds(1));
+        var waiting = timeline.Steps.Where(s => s.Status == "waiting").ShouldHaveSingleItem();
+        waiting.Type.ShouldBe("SoftSquare.Newsroom.AskToHandIn");
+        waiting.DueAt.ShouldNotBeNull().ShouldBe(again.DueAt!.Value);
+        timeline.Steps.Where(s => s.Status != "waiting").ShouldAllBe(s => s.DueAt == null);
+        // The shipped workflow's step names are internal ids.
+        timeline.Steps.ShouldAllBe(s => s.Name == null);
+        var json = JsonSerializer.Serialize(timeline, JsonSerializerOptions.Web);
+        foreach (var hidden in new[]
+                 {
+                     "a-reason-nobody-else-sees", Writer, Reviewer, Producer, Publisher, "hand-in", "handIn", "Returned"
+                 })
+            json.ShouldNotContain($"\"{hidden}\"");
+        json.ShouldNotContain("a-reason-nobody-else-sees");
+    }
+
+    [Fact]
     public async Task Exactly_the_chosen_version_runs_though_a_newer_one_is_published()
     {
         await PublishVersionsAsync("two-versions", "a");

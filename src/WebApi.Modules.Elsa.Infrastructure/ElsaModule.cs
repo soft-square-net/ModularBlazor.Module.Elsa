@@ -101,6 +101,8 @@ public sealed class ElsaModule : IRuntimeModule, IModulePipeline
         services.AddScoped<DecisionStore>();
         services.AddScoped<DecisionService>();
         services.AddScoped<RunBindingStore>();
+        services.AddSingleton<IElsaStudio>(provider =>
+            new GatewayElsaStudio(settings, provider.GetRequiredService<TimeProvider>()));
 
         // The events that start and resume workflows, with their inbox in each tenant's database.
         services.AddTenantDbContext<WorkflowEventsDbContext>();

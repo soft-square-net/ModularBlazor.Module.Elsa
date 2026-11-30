@@ -20,6 +20,8 @@ public sealed class StudioRoot : ComponentBase
         {
             inner.OpenComponent<App>(0);
             inner.CloseComponent();
+            inner.OpenComponent<AuthorNotice>(1);
+            inner.CloseComponent();
         }));
         builder.CloseComponent();
     }

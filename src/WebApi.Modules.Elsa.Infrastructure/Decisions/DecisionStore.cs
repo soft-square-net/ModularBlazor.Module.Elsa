@@ -18,6 +18,17 @@ public sealed class DecisionStore(WorkflowEventsDbContext db, IIntegrationEvents
     public Task<DecisionTaskRow?> FindAsync(string id, CancellationToken ct) =>
         db.Set<DecisionTaskRow>().FirstOrDefaultAsync(t => t.Id == id, ct);
 
+    /// <summary>When the open questions of a run are due, by the activity that asked: the earliest of each. A question
+    /// without a due time is not listed.</summary>
+    public async Task<IReadOnlyDictionary<string, DateTimeOffset>> OpenDueAsync(string workflowInstanceId,
+        CancellationToken ct) =>
+        (await db.Set<DecisionTaskRow>().AsNoTracking()
+            .Where(t => t.WorkflowInstanceId == workflowInstanceId && t.State == DecisionTaskState.Open && t.DueAt != null)
+            .Select(t => new { t.ActivityInstanceId, t.DueAt })
+            .ToListAsync(ct))
+        .GroupBy(t => t.ActivityInstanceId, StringComparer.Ordinal)
+        .ToDictionary(g => g.Key, g => g.Min(t => t.DueAt!.Value), StringComparer.Ordinal);
+
     /// <summary>
     /// Adds the task unless it is there: an activity that runs again after a crash asks the same question once. Returns
     /// the stored one.
