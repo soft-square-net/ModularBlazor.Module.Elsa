@@ -60,6 +60,8 @@ internal sealed class ElsaEngine : IElsaRunner, IAsyncDisposable
     private Task? _start;
     // Set when this engine is to change Elsa's schema: in the shared database, where the module may migrate it.
     private readonly (string Connection, string Schema)? _sharedSchema;
+    // Set for the shared database, whose shared definitions are looked over at each start.
+    private readonly (string Connection, string Schema)? _sharedRows;
 
     /// <param name="configureElsa">Adds to Elsa's setup; for tests.</param>
     /// <param name="configureServices">Replaces services of the engine's container; for tests.</param>
@@ -77,14 +79,16 @@ internal sealed class ElsaEngine : IElsaRunner, IAsyncDisposable
                 new OneTenantDirectory(host.GetRequiredService<ITenantDirectory>(), database.TenantId)));
         services.AddSingleton(settings); // allowlisted module configuration only; never the host configuration root
         AddElsa(services, settings, configureElsa, database?.ConnectionString);
+        // In the shared database, a tenant writes its own definitions only.
+        if (database is null) SharedWorkflowGuard.Protect(services);
         services.AddNewsroom(host);
         services.AddSingleton<ShippedWorkflowCatalog>();
         services.AddScoped<ShippedWorkflowImporter>();
         services.AddDecisions(host);
         configureServices?.Invoke(services);
         _services = services.BuildServiceProvider();
-        if (database is null && RunsMigrations(settings))
-            _sharedSchema = (settings.GetConnectionString("elsa")!, SchemaName(settings));
+        if (database is null) _sharedRows = (settings.GetConnectionString("elsa")!, SchemaName(settings));
+        if (RunsMigrations(settings)) _sharedSchema = _sharedRows;
         _pipeline = BuildPipeline(_services, PressFiltered(settings));
     }
 
@@ -207,6 +211,7 @@ internal sealed class ElsaEngine : IElsaRunner, IAsyncDisposable
     {
         var app = new ApplicationBuilder(services);
         app.UseRouting();
+        app.Use(next => context => SharedWorkflowGuard.AnswerRefusalsAsync(context, next));
         app.UseMiddleware<ElsaViewerGate>(); // a run viewer's token reads, whatever its user may do
         app.UseAuthorization();
         if (pressFilter) app.UseMiddleware<ElsaPressFilter>(); // refuses by default, by the route that would run
@@ -251,12 +256,32 @@ internal sealed class ElsaEngine : IElsaRunner, IAsyncDisposable
             // After Elsa's migrations, and before anything is imported.
             if (_sharedSchema is var (connection, schema))
                 await SharedDatabaseSchema.WidenDefinitionIndexAsync(connection, schema, stopping);
+            await ReportForeignSharedRowsAsync(stopping);
             _started.TrySetResult();
         }
         catch (Exception exception)
         {
             _started.TrySetException(exception);
             throw;
+        }
+    }
+
+    // A report only: the engine starts also when it cannot be made.
+    private async Task ReportForeignSharedRowsAsync(CancellationToken stopping)
+    {
+        if (_sharedRows is not var (connection, schema)) return;
+        var logger = _services.GetRequiredService<ILogger<ElsaEngine>>();
+        try
+        {
+            if (await SharedDatabaseSchema.SharedRowsNotFromCodeAsync(connection, schema, stopping) is { Count: > 0 } rows)
+                logger.LogError(
+                    "One tenant changed workflow definitions that all tenants share: {Rows}. An earlier version of the " +
+                    "module let it. Other tenants may be running them. See docs/content-workflows.md, \"Shared definitions\".",
+                    string.Join(", ", rows));
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            logger.LogWarning(exception, "The shared workflow definitions could not be looked over.");
         }
     }
 
