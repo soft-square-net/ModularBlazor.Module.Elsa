@@ -136,7 +136,7 @@ internal sealed class Replica : IAsyncDisposable
 
     public static async Task<Replica> StartAsync(
         string database, FakePlatform platform, RecordingMessenger messenger, Dictionary<string, string?>? overrides = null,
-        Action<IModule>? configureElsa = null)
+        Action<IModule>? configureElsa = null, Action<IServiceCollection>? configureServices = null)
     {
         var settings = new Dictionary<string, string?>
         {
@@ -170,6 +170,7 @@ internal sealed class Replica : IAsyncDisposable
         {
             services.AddHttpClient(PlatformApiClient).ConfigurePrimaryHttpMessageHandler(() => platform);
             services.AddSingleton<ILiveMessenger>(messenger);
+            configureServices?.Invoke(services);
         });
         await engine.StartAsync(Ct);
         await engine.RefreshTenantsAsync(Ct);

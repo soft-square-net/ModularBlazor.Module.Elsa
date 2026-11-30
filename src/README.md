@@ -6,6 +6,11 @@
 the default run workflows): [docs/content-workflows.md](../docs/content-workflows.md),
 [العربية](../docs/content-workflows.ar.md).
 
+**Workflow providers** (steps, notices and default workflows that other modules, such as HR or finance, declare; nothing
+is used until a platform operator lists the module for a domain):
+[docs/provider-workflows.md](../docs/provider-workflows.md), [العربية](../docs/provider-workflows.ar.md). They need a
+platform from `1.0.0-preview.13`.
+
 ## Deployment modes
 
 - **Single process/pool:** activate `elsa`, `content`, and `shifts` in the same API pool. The newsroom workflows call the other modules' APIs through the gateway.

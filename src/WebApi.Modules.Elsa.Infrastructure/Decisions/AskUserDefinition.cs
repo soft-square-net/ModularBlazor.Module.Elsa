@@ -120,6 +120,29 @@ internal static class AskUserDefinition
         return null;
     }
 
+    /// <summary>The choice keys, however the value is kept: a list, or the JSON text of one.</summary>
+    internal static ICollection<string>? Keys(object? value)
+    {
+        if (value is IEnumerable<string> list) return [.. list];
+        var text = value switch
+        {
+            string written => written,
+            JsonElement { ValueKind: JsonValueKind.String } element => element.GetString(),
+            JsonElement element => element.GetRawText(),
+            null => null,
+            _ => JsonSerializer.Serialize(value)
+        };
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        try
+        {
+            return JsonSerializer.Deserialize<List<string>>(text);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
     private static string Readable(string key)
     {
         var text = key.Replace('-', ' ').Replace('_', ' ').Trim();
@@ -171,7 +194,7 @@ internal sealed class ValidateAskUser(IActivityVisitor visitor) : INotificationH
         var due = Written(activity.DueAfter, "Due after", problems, ref written);
         if (!written) return;
 
-        AskUserDefinition.Choices(Keys(choices), AsText(labels), problems);
+        AskUserDefinition.Choices(AskUserDefinition.Keys(choices), AsText(labels), problems);
         AskUserDefinition.Schema(AsText(schema), problems);
         AskUserDefinition.Due(AsText(due), problems);
     }
@@ -201,19 +224,4 @@ internal sealed class ValidateAskUser(IActivityVisitor visitor) : INotificationH
         JsonElement element => element.GetRawText(),
         _ => JsonSerializer.Serialize(value)
     };
-
-    /// <summary>The choice keys, however the value is kept: a list, or the JSON text of one.</summary>
-    private static ICollection<string>? Keys(object? value)
-    {
-        if (value is IEnumerable<string> list) return [.. list];
-        if (AsText(value) is not { } text) return null;
-        try
-        {
-            return JsonSerializer.Deserialize<List<string>>(text);
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
-    }
 }

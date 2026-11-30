@@ -125,7 +125,8 @@ public class AskUser : Activity
         var id = TaskIdOf(context);
         var task = new NewDecisionTask(id, context.WorkflowExecutionContext.Id,
             context.WorkflowExecutionContext.Workflow.Identity.DefinitionId, context.Id, question, assignee,
-            due is { } after ? now + after : null);
+            due is { } after ? now + after : null) { ActivityId = Id };
+        task = task with { Question = await Providers.DecisionNotices.AddAsync(context, this, question) };
         var row = await context.GetRequiredService<IDecisionBoard>()
             .InStoreAsync(TenantOf(context), (store, ct) => store.CreateAsync(task, ct), context.CancellationToken);
 

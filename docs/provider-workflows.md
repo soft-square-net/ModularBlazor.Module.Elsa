@@ -1,0 +1,135 @@
+# Workflow providers
+
+*[العربية](provider-workflows.ar.md)*
+
+A module such as HR or finance can give the engine workflow steps and events without any change to the engine. It
+declares them in its manifest (the platform's *workflow providers* page says how a module does that). This page says
+what the engine does with them. The newsroom is not a provider: its workflows work as before, on their own identity.
+
+## What has to be set
+
+Nothing happens until all of this is set. With no module listed, the engine sends nothing for any provider, not even the
+catalog request.
+
+| Setting | Who sets it | What it is |
+|---|---|---|
+| `Elsa:Providers:{domain}` | a platform operator or the host's configuration | The module ids, comma separated, that may work in the domain, for example `Elsa:Providers:hr = leave`. |
+| `Workflows:Domains:{domain}:ClientId` and `:ClientSecret` | the host only | The domain's own service client. |
+| `Workflows:CatalogReader:ClientId` and `:ClientSecret` | the host only | The client that reads the provider catalog, and nothing else. |
+| `Elsa:ProviderPollInterval` | optional | How often the catalog is read again. `00:00:30`. |
+| `Elsa:ProviderRetryDelay` | optional | How soon a step that cannot go on tries again. `00:00:30`. |
+| `Elsa:ProviderRecheckInterval` | optional | How often at least a wait for a signal looks again. `00:05:00`. |
+
+**The list** is a setting of the `elsa` module. The host's settings API (`PUT /api/admin/modules/elsa/settings`) needs
+`platform.modules.manage`, which platform operators hold. No module's manifest reaches another module's settings, the
+engine has no route that writes the list, and nothing in a workflow reads or writes it. **A change takes effect when
+the hosts that run `elsa` restart** (the module is not swapped while it runs); until then the engine keeps the old
+list. The list is the same for all tenants. A module that is not on it gets nothing: no confirmation, no command, no
+token of any domain, and none of its steps or default workflows appear.
+
+**The identities** come from the host (platform change `workflow identities`; a host older than it does not keep module
+settings out of these two sections, so use a host that has it). A listed domain without a client is reported as
+*Domain listed but no identity*, and nothing is sent for it. The engine never uses another domain's client, and refuses
+the newsroom's client (`elsa-workflows`) for another domain.
+
+An administrator still grants each domain client the provider's command permission in each tenant. Listing grants
+nothing.
+
+> A module that runs **in the same process** as the engine can read the host's configuration like any code there. The
+> separation holds between processes, and against workflows and their authors.
+
+## The steps in the designer
+
+For each listed, active provider the activity list has one step for each declared **action** and one for each declared
+**signal**, in the category `Providers: {domain}`. There is no input for an address, a record, a module or a domain.
+
+* The list changes without a restart: Elsa Studio asks for a fresh list when it loads, and again after a definition is
+  saved or published. The engine also refreshes it at each poll.
+* A provider that is removed or unlisted keeps its steps known, so workflows still load, but they are not offered.
+* With the press filter on, someone with rights for a press only does not see provider steps at all.
+
+An **action** has one input for each field of its input schema, and one outcome for each declared outcome. It has the
+outputs *Version* and *Output*. It calls `POST /api/{module}/{declared path}` through the gateway as the domain's
+client, in the run's tenant, with the platform's command envelope. The command is stored before it is sent, so a repeat
+sends the same bytes under the same command id.
+
+* **Expected version.** The platform's contract has no member that tells the engine a record's version. The engine
+  takes it from a whole number `version` in a confirmed event payload whose schema declares it, and then from each
+  command's answer. Otherwise the author writes *Expected version* in the step.
+* **A decision.** For an action with a decision permission the author names an **Ask user** step and one of its
+  choices; both are written in the activity, not computed. At run time the engine takes the newest question that step
+  asked in this run: it must be answered with that choice, and its answer is used for one command only. The command
+  carries the answerer and the task id. No input names a person. The question gets an extra line, in the engine's
+  words in English and Arabic, saying which module and action the answer is sent to and for which record. The module
+  checks the person's permission itself.
+* **Never skipped.** When the provider cannot be used (not listed, no identity, removed, no answer, or an answer that
+  may pass such as `503`, a missing route, `403 workflow-caller` or a version conflict), the step waits, writes why to
+  the run's journal when the reason changes, and sends the same command again later. A refusal that cannot pass (`400`,
+  `403 workflow-record`, `403 workflow-decision`, `409 workflow-command-id-reused`) faults the run with the reason.
+
+A **signal** step waits for that signal about the run's record. It goes on only from a signal the owning module
+confirmed for this run; resuming its bookmark through Elsa's API does nothing. A signal that comes before the run
+reaches the step is kept.
+
+## Notices
+
+The engine subscribes to `#.workflow-signal.v1`. **A notice proves nothing.** The engine takes from it only which
+module to ask and about what:
+
+1. The type must be `{module}.workflow-signal.v1` for the module of the record it names. The envelope's source is not
+   read.
+2. The module must be listed. Otherwise the notice is dropped and nothing is sent.
+3. The engine calls the declared confirm route as the domain's client, in the notice's tenant, **for every start and
+   for every run a signal would wake**.
+4. It uses only the answer: the area, the workflow and the payload. The payload must fit the declared schema.
+5. **Start:** the engine offers a new run id (`wr` and 32 hex digits) and accepts only an id of that shape back. It
+   creates the run only if there is none with that id, so a repeated notice starts one run. The workflow must be a
+   published definition of the module's domain.
+6. **Signal:** the answer must name the same run, record and area. Each happening wakes a run once.
+
+`404 workflow-event` is final: the notice is dropped and logged. Any other failure, and a missing identity, makes the
+engine ask the host to deliver the notice again.
+
+## One definition, one domain
+
+A definition belongs to one domain in every version (`softsquare.domain` in its custom properties). One without a label
+that uses no provider step is the newsroom's, and nothing changes for it. A definition with provider steps gets their
+domain on its first save. This holds for **every** writer, also one with rights for the whole tenant, and with the
+press filter on or off:
+
+* No steps of two domains, and no stated domain that differs.
+* Outside the newsroom only neutral steps (control flow, timers, variables, **Ask user**) and the domain's own provider
+  steps: no newsroom step, no events that other runs hear, no starting other workflows, no web requests.
+* No press label, and not usable as a step of another workflow.
+* A definition that had another domain's steps, a press label or runs does not take a new domain.
+
+Publishing also refuses: a provider that cannot be used now, an undeclared action or signal, steps of two modules or two
+kinds of record, a missing required input, and a decision that no question of the workflow gives. The newsroom's run
+start refuses a definition of another domain.
+
+**Who sees runs of other domains:** as for any workflow without a press, only holders of a workflow right for the whole
+tenant. A press's user never sees them. There is no filter by area outside the newsroom. The run timeline still asks
+only the modules in `Elsa:Timeline:RecordModules`; the engine adds none by itself.
+
+## Default workflows
+
+A listed provider whose domain has an identity gets its default workflow files imported into each tenant, in the format
+of the workflows that ship with the engine: `{ "definitionId", "version", "name", "root" }`.
+
+* The definition id starts with the module's id and `-`.
+* The file passes the domain rules above and the checks of publishing.
+* The imported workflow is **read-only**: Elsa's API cannot change, retract or delete it. Copy it under a new id.
+* **A released version never changes.** Other content under a version the tenant has is refused and logged; add a
+  higher version. An id that the tenant already uses for something else is left alone.
+
+## Data
+
+Table | What it holds
+---|---
+`workflow_record_runs` | What each run works on: domain, record, area, workflow version, as the module confirmed it.
+`workflow_signals` | Signals confirmed for a run, and which step took each.
+`workflow_commands` | Each command as it is sent.
+`workflow_provider_declarations` | Declarations seen, so that workflows still load when a provider is gone.
+
+They are in the tenant's database (schema `elsa_events`); the migration is `ProviderRecordRuns`. Newsroom runs stay in
+`workflow_runs`.

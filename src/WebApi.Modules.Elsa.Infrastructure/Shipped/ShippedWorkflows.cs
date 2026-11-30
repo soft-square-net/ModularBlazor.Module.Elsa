@@ -70,7 +70,7 @@ internal sealed class ShippedWorkflowCatalog
         }
     }
 
-    private static ShippedWorkflow Parse(string file, string text)
+    internal static ShippedWorkflow Parse(string file, string text)
     {
         if (JsonNode.Parse(text) is not JsonObject json ||
             json["definitionId"]?.GetValue<string>() is not { Length: > 0 } id ||

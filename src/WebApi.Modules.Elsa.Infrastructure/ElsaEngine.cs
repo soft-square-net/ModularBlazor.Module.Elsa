@@ -21,6 +21,7 @@ using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Newsroom.Runtime;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Newsroom.Workflows;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Newsroom.Run;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Press;
+using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Providers;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Shipped;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.DataProtection;
@@ -81,10 +82,13 @@ internal sealed class ElsaEngine : IElsaRunner, IAsyncDisposable
         AddElsa(services, settings, configureElsa, database?.ConnectionString);
         // In the shared database, a tenant writes its own definitions only.
         if (database is null) SharedWorkflowGuard.Protect(services);
+        // After it, so that it wraps it: the rules of business domains hold in every database.
+        DomainGuard.Protect(services);
         services.AddNewsroom(host);
         services.AddSingleton<ShippedWorkflowCatalog>();
         services.AddScoped<ShippedWorkflowImporter>();
         services.AddDecisions(host);
+        services.AddProviders(host);
         configureServices?.Invoke(services);
         _services = services.BuildServiceProvider();
         if (database is null) _sharedRows = (settings.GetConnectionString("elsa")!, SchemaName(settings));
@@ -212,6 +216,7 @@ internal sealed class ElsaEngine : IElsaRunner, IAsyncDisposable
         var app = new ApplicationBuilder(services);
         app.UseRouting();
         app.Use(next => context => SharedWorkflowGuard.AnswerRefusalsAsync(context, next));
+        app.Use(next => context => DomainGuard.AnswerRefusalsAsync(context, next));
         app.UseMiddleware<ElsaViewerGate>(); // a run viewer's token reads, whatever its user may do
         app.UseAuthorization();
         if (pressFilter) app.UseMiddleware<ElsaPressFilter>(); // refuses by default, by the route that would run

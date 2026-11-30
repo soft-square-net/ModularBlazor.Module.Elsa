@@ -245,6 +245,11 @@ internal sealed class NewsroomWorkflows(
                 $"Workflow '{choice.DefinitionId}' ({(choice.Version is { } v ? $"version {v}" : "published")}) is bound " +
                 "but this tenant has no such definition.");
 
+        if (graph.Workflow.CustomProperties.TryGetValue(Providers.WorkflowDomains.Property, out var domain) &&
+            domain?.ToString() is { Length: > 0 } other &&
+            !other.Equals(soft.square.net.WebApi.Contracts.Workflows.WorkflowDomain.Newsroom, StringComparison.OrdinalIgnoreCase))
+            throw new RunRefusedException($"Workflow '{choice.DefinitionId}' belongs to domain '{other}', not the newsroom.");
+
         var run = RunWorkflows.IsRunWorkflow(graph);
         if (!run && requireRun)
             throw new RunRefusedException($"Workflow '{choice.DefinitionId}' is not a post run's workflow.");

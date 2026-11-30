@@ -90,6 +90,9 @@ internal sealed class ElsaPressDefinitions(IWorkflowDefinitionStore store, IActi
         return null;
     }
 
+    /// <summary>Whether a type is in the list of what a press's author may use.</summary>
+    internal static bool IsPressActivity(string type) => PressActivities.Contains(type);
+
     private static bool IsWebRequest(string type) =>
         type.Contains("HttpRequest", StringComparison.OrdinalIgnoreCase) ||
         type.Contains("HttpEndpoint", StringComparison.OrdinalIgnoreCase) ||
@@ -97,7 +100,7 @@ internal sealed class ElsaPressDefinitions(IWorkflowDefinitionStore store, IActi
         type.Contains("HttpFile", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Activity type names are the "type" values with a dot; an expression's type has none.</summary>
-    private static void Collect(JsonElement element, List<string> types)
+    internal static void Collect(JsonElement element, List<string> types)
     {
         if (element.ValueKind == JsonValueKind.Array)
             foreach (var item in element.EnumerateArray()) Collect(item, types);

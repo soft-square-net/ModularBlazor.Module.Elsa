@@ -13,6 +13,7 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Primitives;
 using soft.square.net.WebApi.Contracts.Runs;
+using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Providers;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Runs;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Shipped;
 
@@ -56,8 +57,51 @@ internal sealed class ElsaPressFilter(RequestDelegate next)
 
         if (route.Touches is Touches.DefinitionList or Touches.InstanceList && !call.Scope.Tenant)
             await call.ListAsync(next);
+        else if (!WholeTenant(access) && pattern.EndsWith("descriptors/activities", StringComparison.OrdinalIgnoreCase))
+            await WithoutProviderStepsAsync(context, next);
         else
             await next(context);
+    }
+
+    private static bool WholeTenant(PressAccess access) => access.View.Tenant || access.Design.Tenant || access.Run.Tenant;
+
+    /// <summary>
+    /// Other business domains' steps are for the tenant's own workflow people: a press's user is not told of them.
+    /// </summary>
+    private static async Task WithoutProviderStepsAsync(HttpContext context, RequestDelegate endpoint)
+    {
+        var original = context.Response.Body;
+        using var captured = new MemoryStream();
+        context.Response.Body = captured;
+        try { await endpoint(context); }
+        finally { context.Response.Body = original; }
+
+        if (context.Response.StatusCode != StatusCodes.Status200OK)
+        {
+            captured.Position = 0;
+            await captured.CopyToAsync(original, context.RequestAborted);
+            return;
+        }
+
+        if (JsonNode.Parse(captured.ToArray()) is not JsonObject answer ||
+            answer.FirstOrDefault(p => p.Key.Equals("items", StringComparison.OrdinalIgnoreCase)).Value is not JsonArray items)
+        {
+            context.Response.ContentLength = null;
+            await RefuseAsync(context, 403, "The list could not be checked.");
+            return;
+        }
+
+        foreach (var item in items.ToList())
+            if (item is not JsonObject entry ||
+                entry.FirstOrDefault(p => p.Key.Equals("typeName", StringComparison.OrdinalIgnoreCase)).Value?.ToString()
+                    is not { } type ||
+                type.StartsWith(ProviderTypes.Prefix, StringComparison.OrdinalIgnoreCase))
+                items.Remove(item);
+        if (answer.ContainsKey("count")) answer["count"] = items.Count;
+
+        var bytes = Encoding.UTF8.GetBytes(answer.ToJsonString());
+        context.Response.ContentLength = bytes.Length;
+        await original.WriteAsync(bytes, context.RequestAborted);
     }
 
     private static Task RefuseAsync(HttpContext context, int status, string detail)
@@ -198,6 +242,10 @@ internal sealed class ElsaPressFilter(RequestDelegate next)
             switch (route.Touches)
             {
                 case Touches.Catalog:
+                    if (!WholeTenant(access) && context.Request.RouteValues["typeName"]?.ToString() is { } named &&
+                        named.StartsWith(ProviderTypes.Prefix, StringComparison.OrdinalIgnoreCase))
+                        throw Hidden();
+                    return;
                 case Touches.DefinitionList:
                 case Touches.InstanceList:
                     return;
