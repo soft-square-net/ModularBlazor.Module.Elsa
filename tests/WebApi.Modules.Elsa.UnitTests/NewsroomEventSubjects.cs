@@ -56,5 +56,7 @@ public class NewsroomEventSubjects
 
     [Fact]
     public void TheManifestSubscribesToEveryEventAHandlerIsRegisteredFor() =>
-        new ElsaModule().Manifest.Subscriptions.ShouldBe(NewsroomEventTypes.Subscriptions);
+        // The newsroom's, and every module's workflow notices, which another handler takes.
+        new ElsaModule().Manifest.Subscriptions.ShouldBe(
+            [.. NewsroomEventTypes.Subscriptions, soft.square.net.WebApi.Contracts.Workflows.WorkflowSignal.Pattern]);
 }

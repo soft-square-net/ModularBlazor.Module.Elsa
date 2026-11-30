@@ -43,6 +43,7 @@ public sealed class DecisionStore(WorkflowEventsDbContext db, IIntegrationEvents
             WorkflowInstanceId = task.WorkflowInstanceId,
             WorkflowDefinitionId = task.WorkflowDefinitionId,
             ActivityInstanceId = task.ActivityInstanceId,
+            ActivityId = task.ActivityId,
             Question = JsonSerializer.Serialize(task.Question, JsonSerializerOptions.Web),
             AssigneeUserId = task.Assignee.UserId,
             AssigneeUnitId = task.Assignee.UnitId,
@@ -144,6 +145,17 @@ public sealed class DecisionStore(WorkflowEventsDbContext db, IIntegrationEvents
             return await UseAsync(id, outcome, ct);
         }
     }
+
+    /// <summary>
+    /// The newest question that one step of a run asked, by the step's id in the workflow, whatever became of it: an
+    /// older answer says nothing once the step asked again.
+    /// </summary>
+    public async Task<DecisionTaskRow?> LatestOfStepAsync(string workflowInstanceId, string activityId,
+        CancellationToken ct) =>
+        await db.Set<DecisionTaskRow>().AsNoTracking()
+            .Where(t => t.WorkflowInstanceId == workflowInstanceId && t.ActivityId == activityId)
+            .OrderByDescending(t => t.CreatedAt).ThenByDescending(t => t.ClosedAt)
+            .FirstOrDefaultAsync(ct);
 
     /// <summary>Takes back the open questions of one activity of a run.</summary>
     public async Task CancelActivityAsync(string workflowInstanceId, string activityInstanceId, CancellationToken ct)

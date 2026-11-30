@@ -9,6 +9,7 @@ using soft.square.net.WebApi.Contracts.Tenancy;
 using soft.square.net.WebApi.Data.Messaging;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Data;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Decisions;
+using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Providers;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Runs;
 
 namespace soft.square.net.WebApi.Modules.Elsa.IntegrationTests;
@@ -30,6 +31,7 @@ internal static class DecisionHost
         host.AddSingleton(TimeProvider.System);
         host.AddScoped<DecisionStore>();
         host.AddScoped<RunBindingStore>();
+        host.AddScoped<ProviderStore>();
         return host;
     }
 }

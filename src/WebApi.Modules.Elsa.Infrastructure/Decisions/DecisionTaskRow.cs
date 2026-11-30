@@ -16,6 +16,9 @@ public sealed class DecisionTaskRow : ITenantOwned
     public string WorkflowDefinitionId { get; set; } = "";
     public string ActivityInstanceId { get; set; } = "";
 
+    /// <summary>The asking activity's id in the workflow; null for a question stored before it was kept.</summary>
+    public string? ActivityId { get; set; }
+
     /// <summary>The question as asked: <see cref="DecisionQuestion"/> as JSON. It never changes.</summary>
     public string Question { get; set; } = "";
 
@@ -104,6 +107,9 @@ public sealed record NewDecisionTask(
     DateTimeOffset? DueAt)
 {
     public string? Authorization { get; init; }
+
+    /// <summary>The asking activity's id in the workflow.</summary>
+    public string? ActivityId { get; init; }
 }
 
 /// <summary>

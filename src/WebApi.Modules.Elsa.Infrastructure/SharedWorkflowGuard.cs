@@ -59,7 +59,7 @@ internal static class SharedWorkflowGuard
 
     // Puts the wrapper where Elsa's own registration was, with the same lifetime. Elsa's registration, with whatever
     // it wraps itself (a caching store), stays what the wrapper calls.
-    private static void Decorate<T>(IServiceCollection services, Func<IServiceProvider, T, T> wrap) where T : class
+    internal static void Decorate<T>(IServiceCollection services, Func<IServiceProvider, T, T> wrap) where T : class
     {
         var original = services.LastOrDefault(s => s.ServiceType == typeof(T) && !s.IsKeyedService)
             ?? throw new InvalidOperationException($"Elsa did not register {typeof(T).Name}; its workflows cannot be guarded.");

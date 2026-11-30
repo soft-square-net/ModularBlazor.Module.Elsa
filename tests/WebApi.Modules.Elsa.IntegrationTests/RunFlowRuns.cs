@@ -351,6 +351,29 @@ public sealed class RunFlowRuns(PostgresServer server) : IAsyncLifetime
         _platform.Commands.ShouldBeEmpty();
     }
 
+    [Fact]
+    public async Task A_workflow_of_another_domain_never_starts_as_a_newsroom_run()
+    {
+        await _replica.InTenantAsync(Tenants.A, async (services, ct) =>
+        {
+            var publisher = services.GetRequiredService<global::Elsa.Workflows.Management.IWorkflowDefinitionPublisher>();
+            var definition = await publisher.NewAsync(cancellationToken: ct);
+            definition.DefinitionId = "of-hr";
+            definition.Name = "of-hr";
+            definition.MaterializerName = global::Elsa.Workflows.Management.Materializers.JsonWorkflowMaterializer.MaterializerName;
+            definition.StringData = services.GetRequiredService<IActivitySerializer>().Serialize(new WriteLine("x"));
+            definition.CustomProperties = new Dictionary<string, object> { ["softsquare.domain"] = "hr" };
+            var result = await publisher.PublishAsync(definition, ct);
+            result.Succeeded.ShouldBeTrue(string.Join('|', result.ValidationErrors.Select(e => e.Message)));
+            return true;
+        });
+
+        var refused = await Should.ThrowAsync<RunRefusedException>(() => StartAsync("of-hr"));
+
+        refused.Message.ShouldContain("belongs to domain 'hr'");
+        (await _replica.InstancesAsync(Tenants.A)).ShouldBeEmpty();
+    }
+
     // A workflow a moderator chose
 
     [Fact]

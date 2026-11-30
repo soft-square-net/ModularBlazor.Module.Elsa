@@ -7,12 +7,14 @@ using soft.square.net.WebApi.Contracts.Decisions;
 using soft.square.net.WebApi.Contracts.Messaging;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Decisions;
 using soft.square.net.WebApi.Contracts.Tenancy;
+using soft.square.net.WebApi.Contracts.Workflows;
 using soft.square.net.WebApi.Data;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Data;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Newsroom.Events;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Newsroom.Run;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Newsroom.Runtime;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Press;
+using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Providers;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Runs;
 
 namespace soft.square.net.WebApi.Modules.Elsa.Infrastructure;
@@ -24,7 +26,8 @@ public sealed class ElsaModule : IRuntimeModule, IModulePipeline
     {
         Description = "Optional Elsa workflow engine for newsroom automation.",
         HotUnload = false,
-        Subscriptions = [.. NewsroomEventTypes.Subscriptions],
+        // The newsroom's events, and every module's workflow notices. A notice proves nothing: each is confirmed.
+        Subscriptions = [.. NewsroomEventTypes.Subscriptions, WorkflowSignal.Pattern],
         // The questions Ask user puts to people, as "My work" lists and opens them.
         WorkItemTypes =
         [
@@ -62,6 +65,11 @@ public sealed class ElsaModule : IRuntimeModule, IModulePipeline
             ["Elsa:Newsroom:ManagerDelay"] = "00:05:00",
             ["Elsa:Newsroom:ReviewerRole"] = "", // set only where the workflow owns assignment (Content)
             ["Elsa:Newsroom:ReviewerDelay"] = "00:05:00",
+            // Which modules may provide steps and notices to a business domain is listed in Elsa:Providers:{domain}
+            // (module ids, comma separated). Nothing is listed here: only an administrator lists a module.
+            [ProviderSettings.PollSetting] = "00:00:30", // how often the provider catalog is read again
+            [ProviderActivity.RetrySetting] = "00:00:30", // a provider's step that cannot go on tries again
+            [ProviderActivity.RecheckSetting] = "00:05:00", // a wait for a signal looks again at least this often
             ["Elsa:Decisions:SweepInterval"] = "00:00:30", // answers not yet heard, and questions nobody waits for
             ["Elsa:Decisions:RetryAfter"] = "00:00:10",
             ["Elsa:Decisions:Grace"] = "00:05:00",
@@ -101,6 +109,8 @@ public sealed class ElsaModule : IRuntimeModule, IModulePipeline
         services.AddScoped<DecisionStore>();
         services.AddScoped<DecisionService>();
         services.AddScoped<RunBindingStore>();
+        services.AddScoped<ProviderStore>();
+        services.AddHostedService<ProviderSyncService>();
         services.AddSingleton<IElsaStudio>(provider =>
             new GatewayElsaStudio(settings, provider.GetRequiredService<TimeProvider>()));
 
@@ -110,8 +120,11 @@ public sealed class ElsaModule : IRuntimeModule, IModulePipeline
         services.AddIntegrationEvents<WorkflowEventsDbContext>(options => options.Source = "elsa");
         foreach (var pattern in NewsroomEventTypes.Subscriptions)
             services.AddIntegrationHandler<NewsroomEventHandler>(pattern);
+        services.AddIntegrationHandler<WorkflowSignalHandler>(WorkflowSignal.Pattern);
         // Last, so that the tenant's other tables are there when its engine starts.
         if (perTenant) services.AddSingleton<ITenantInitializer, ElsaTenantEngineInitializer>();
+        // After the engine: it needs the tables and the engine.
+        services.AddSingleton<ITenantInitializer, ProviderTenantInitializer>();
     }
 
     public void ConfigurePipeline(IApplicationBuilder app)

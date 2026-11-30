@@ -2,6 +2,9 @@
 
 [العربية](content-workflows.ar.md)
 
+This page is about the newsroom. Other business domains are on [Workflow providers](provider-workflows.md); a workflow
+without a domain label is the newsroom's.
+
 The part of the content-type workflows that lives in this module: one engine per tenant, press labels and the press
 filter, the run activities with the questions they ask, and the two default workflows. NewsRoom's post workflows
 [choose them](#workflows-chosen-in-newsroom); with an older NewsRoom they are tried with the [test start](#test-start).
