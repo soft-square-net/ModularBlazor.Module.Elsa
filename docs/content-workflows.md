@@ -25,6 +25,29 @@ Upgrade Content first. Content's per-tenant workflow switch stays **off** until 
 All three are off by default. In every mode each tenant gets the two default workflows, and the run activities follow
 the rules below.
 
+## One shared database
+
+By default (`Elsa:PerTenantDatabases` off) all tenants are in one database, and each ships the same definition ids. Elsa's
+own unique index on a definition's id and version has no tenant, so **the module changes that one index** in Elsa's
+schema: `IX_WorkflowDefinition_DefinitionId_Version` becomes unique per tenant. Each engine start checks the index after
+Elsa's migrations and widens it where needed; no row changes. **Check it at every Elsa upgrade**: an Elsa migration may
+change that index or the table.
+
+With `Elsa:RunMigrations` set to `false` the module changes nothing. Whoever migrates the schema must then run this, or
+only one tenant gets the default workflows (the others stay not ready, PostgreSQL error `23505`). Replace `elsa` if
+`Elsa:Schema` names another:
+
+```sql
+BEGIN;
+DROP INDEX elsa."IX_WorkflowDefinition_DefinitionId_Version";
+CREATE UNIQUE INDEX "IX_WorkflowDefinition_DefinitionId_Version"
+    ON elsa."WorkflowDefinitions" ("DefinitionId", "Version", (COALESCE("TenantId", '')));
+COMMIT;
+```
+
+An earlier version of the module can run on the widened index. Once two tenants have the same definition id and version,
+Elsa's own index cannot be put back.
+
 ## One engine per tenant
 
 - PostgreSQL tenant databases only. For a tenant on another database server the engine logs an error when the tenant is
