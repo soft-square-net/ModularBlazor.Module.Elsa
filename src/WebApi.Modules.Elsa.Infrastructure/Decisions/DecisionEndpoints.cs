@@ -31,7 +31,8 @@ public sealed class DecisionEndpoints : ICarterModule
                 ITenantContext tenant, HttpContext http, CancellationToken ct) =>
             {
                 if (tenant.TenantId is not { } tenantId) return Results.NotFound();
-                return Result(await Service(http).AnswerAsync(tenantId, access.UserId, id, answer, ct), http);
+                return Result(await Service(http).AnswerAsync(tenantId, access.UserId, id, answer, ct,
+                    access.IsActing ? access.ActorId : null), http);
             })
             .RequireAuthorization()
             .WithName("Elsa_AnswerDecisionTask")

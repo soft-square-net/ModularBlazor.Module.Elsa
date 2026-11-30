@@ -32,6 +32,12 @@ public sealed class DecisionTaskRow : ITenantOwned
     public string? Fields { get; set; }
     public string? AnsweredBy { get; set; }
 
+    /// <summary>
+    /// The real person when the answer was given while acting as <see cref="AnsweredBy"/> (impersonation); null when
+    /// they answered themselves.
+    /// </summary>
+    public string? AnsweredByActor { get; set; }
+
     /// <summary>When it was answered or cancelled.</summary>
     public DateTimeOffset? ClosedAt { get; set; }
 

@@ -8,7 +8,7 @@ using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Data;
 
 #nullable disable
 
-namespace soft.square.net.WebApi.Modules.Elsa.Infrastructure.Migrations.PostgreSql
+namespace soft.square.net.WebApi.Modules.Elsa.Infrastructure.Data.Migrations.PostgreSql
 {
     [DbContext(typeof(WorkflowEventsDbContext))]
     partial class WorkflowEventsDbContextModelSnapshot : ModelSnapshot
@@ -99,6 +99,10 @@ namespace soft.square.net.WebApi.Modules.Elsa.Infrastructure.Migrations.PostgreS
                         .HasColumnType("character varying(128)");
 
                     b.Property<string>("AnsweredBy")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<string>("AnsweredByActor")
                         .HasMaxLength(128)
                         .HasColumnType("character varying(128)");
 

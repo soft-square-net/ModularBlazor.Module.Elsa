@@ -166,6 +166,7 @@ public abstract class RunDecisionActivity : RunActivity
         var fields = DecisionSchema.Answered(answer.Fields);
         context.JournalData["Choice"] = answer.Choice;
         context.JournalData["AnsweredBy"] = answer.UserId;
+        if (row.AnsweredByActor is { } actor) context.JournalData["AnsweredByActor"] = actor;
         if (fields.TryGetValue(DecisionKinds.Fields.Reason, out var given) && given.ValueKind == JsonValueKind.String)
             context.Set(Reason, given.GetString());
 

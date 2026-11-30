@@ -42,8 +42,12 @@ internal sealed class DecisionService(
             : DecisionResult.NotFound;
     }
 
+    /// <summary>
+    /// Answers as <paramref name="userId"/>, the assignee. <paramref name="actorId"/> is the real person when the caller
+    /// acts as them (impersonation): the row and the run's journal record both.
+    /// </summary>
     public async Task<DecisionResult> AnswerAsync(string tenantId, string? userId, string id, DecisionAnswerRequest? answer,
-        CancellationToken ct)
+        CancellationToken ct, string? actorId = null)
     {
         if (userId is null || await store.FindAsync(id, ct) is not { } row) return DecisionResult.NotFound;
         if (!await MayAnswerAsync(row, userId, ct))
@@ -80,7 +84,7 @@ internal sealed class DecisionService(
             if (decidedAbout is null) return DecisionResult.Unavailable;
         }
 
-        if (!await store.AnswerAsync(row, choice, answered, userId, ct, decidedAbout))
+        if (!await store.AnswerAsync(row, choice, answered, userId, ct, decidedAbout, actorId))
             return DecisionResult.Closed((await store.FindAsync(id, ct))?.State ?? DecisionTaskState.Cancelled);
 
         try
