@@ -20,7 +20,7 @@ public sealed class PerTenantDatabaseRuns(PostgresServer postgres, ITestOutputHe
     private const string DefaultPost = "newsroom-run-post";
 
     // A shipped file for these tests: write a line, wait for an event, write another.
-    private const string Sample = """
+    internal const string Sample = """
         {
           "definitionId": "shipped-sample",
           "version": 1,

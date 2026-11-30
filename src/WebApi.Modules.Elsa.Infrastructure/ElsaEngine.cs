@@ -58,6 +58,8 @@ internal sealed class ElsaEngine : IElsaRunner, IAsyncDisposable
     private readonly CancellationTokenSource _stopping = new();
     private readonly Lock _startGate = new();
     private Task? _start;
+    // Set when this engine is to change Elsa's schema: in the shared database, where the module may migrate it.
+    private readonly (string Connection, string Schema)? _sharedSchema;
 
     /// <param name="configureElsa">Adds to Elsa's setup; for tests.</param>
     /// <param name="configureServices">Replaces services of the engine's container; for tests.</param>
@@ -81,8 +83,14 @@ internal sealed class ElsaEngine : IElsaRunner, IAsyncDisposable
         services.AddDecisions(host);
         configureServices?.Invoke(services);
         _services = services.BuildServiceProvider();
+        if (database is null && RunsMigrations(settings))
+            _sharedSchema = (settings.GetConnectionString("elsa")!, SchemaName(settings));
         _pipeline = BuildPipeline(_services, PressFiltered(settings));
     }
+
+    private static bool RunsMigrations(IConfiguration settings) => settings.GetValue("Elsa:RunMigrations", true);
+
+    private static string SchemaName(IConfiguration settings) => settings["Elsa:Schema"] ?? "elsa";
 
     private static bool PressFiltered(IConfiguration settings) => settings.GetValue(ElsaPressFilter.Setting, false);
 
@@ -152,8 +160,8 @@ internal sealed class ElsaEngine : IElsaRunner, IAsyncDisposable
     {
         var connection = tenantConnection ?? settings.GetConnectionString("elsa")
             ?? throw new InvalidOperationException("The host must provide ConnectionStrings:elsa from a secret provider.");
-        var databaseOptions = new ElsaDbContextOptions { SchemaName = settings["Elsa:Schema"] ?? "elsa" };
-        var runMigrations = settings.GetValue("Elsa:RunMigrations", true);
+        var databaseOptions = new ElsaDbContextOptions { SchemaName = SchemaName(settings) };
+        var runMigrations = RunsMigrations(settings);
 
         services.AddRouting();
         services.AddAuthorization();
@@ -240,6 +248,9 @@ internal sealed class ElsaEngine : IElsaRunner, IAsyncDisposable
             }
 
             stopping.ThrowIfCancellationRequested(); // Elsa may have swallowed it
+            // After Elsa's migrations, and before anything is imported.
+            if (_sharedSchema is var (connection, schema))
+                await SharedDatabaseSchema.WidenDefinitionIndexAsync(connection, schema, stopping);
             _started.TrySetResult();
         }
         catch (Exception exception)
