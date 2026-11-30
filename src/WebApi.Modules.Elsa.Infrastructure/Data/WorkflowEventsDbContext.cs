@@ -53,6 +53,7 @@ public sealed class WorkflowEventsDbContext(DbContextOptions<WorkflowEventsDbCon
             task.Property(t => t.State).HasConversion<string>().HasMaxLength(16);
             task.Property(t => t.Choice).HasMaxLength(40);
             task.Property(t => t.AnsweredBy).HasMaxLength(128);
+            task.Property(t => t.AnsweredByActor).HasMaxLength(128);
             task.Property(t => t.Version).IsConcurrencyToken(); // one answer wins
             task.HasIndex(t => new { t.State, t.ClosedAt });
         });

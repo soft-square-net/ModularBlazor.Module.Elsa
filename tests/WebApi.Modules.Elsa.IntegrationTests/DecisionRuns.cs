@@ -101,6 +101,31 @@ public class DecisionRuns(PostgresServer server) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AnAnswerGivenWhileActingRecordsBothPeople()
+    {
+        var (run, task) = await StartAsync(AskOneUser("uma"));
+
+        // Ahmed acts as Uma (impersonation): the answer is Uma's, and the row names Ahmed as who gave it.
+        var answered = await WithServiceAsync(Tenants.A, service =>
+            service.AnswerAsync(Tenants.A, "uma", task, new DecisionAnswerRequest("approve") { Fields = Note(Secret) }, Ct, actorId: "ahmed"));
+
+        answered.Status.ShouldBe(200);
+        await FinishesAsync(run);
+        var row = await RowAsync(task);
+        (row.AnsweredBy, row.AnsweredByActor).ShouldBe(("uma", "ahmed"));
+    }
+
+    [Fact]
+    public async Task AnAnswerGivenInPersonNamesNoActor()
+    {
+        var (_, task) = await StartAsync(AskOneUser("uma"));
+
+        (await AnswerAsync("uma", task, "approve", Note(Secret))).Status.ShouldBe(200);
+
+        (await RowAsync(task)).AnsweredByActor.ShouldBeNull();
+    }
+
+    [Fact]
     public async Task ARoleIsWhoeverHoldsItOnARunningShiftOfTheUnitNowAndTheFirstAnswerWins()
     {
         _grants.OnShift("anna", Unit, "content.review");

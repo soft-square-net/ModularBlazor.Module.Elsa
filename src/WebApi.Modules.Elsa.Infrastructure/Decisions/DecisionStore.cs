@@ -70,15 +70,19 @@ public sealed class DecisionStore(WorkflowEventsDbContext db, IIntegrationEvents
         return row;
     }
 
-    /// <summary>Records the answer, unless the task was closed meanwhile: the first one wins.</summary>
+    /// <summary>
+    /// Records the answer, unless the task was closed meanwhile: the first one wins. <paramref name="actorId"/> is the
+    /// real person when someone answered while acting as <paramref name="userId"/>.
+    /// </summary>
     public Task<bool> AnswerAsync(DecisionTaskRow row, string choice, IReadOnlyDictionary<string, JsonElement> fields,
-        string userId, CancellationToken ct, int? version = null) =>
+        string userId, CancellationToken ct, int? version = null, string? actorId = null) =>
         CloseAsync(row, DecisionTaskState.Answered, r =>
         {
             r.AnsweredVersion = version;
             r.Choice = choice;
             r.Fields = fields.Count == 0 ? null : JsonSerializer.Serialize(fields, JsonSerializerOptions.Web);
             r.AnsweredBy = userId;
+            r.AnsweredByActor = actorId;
         }, ct);
 
     /// <summary>Takes back a question nobody answered. False when it was closed already, or is not there.</summary>

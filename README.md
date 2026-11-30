@@ -115,6 +115,13 @@ to check that its sub-workflow is cancelled too. Two more, with no workflow boun
 post by itself and that killing a project unschedules its post. It plays the writer, the desk and the reviewer
 (`editor@modular.local`) itself. It leaves its data behind (a central organization `elsa-playground` with a seed for `acme`, proposals, posts, shifts) and can be run again.
 
+## Answers given while acting
+
+With the impersonation module (platform 1.0.0-preview.12), an admin may act as a member and answer the member's
+question. The answer is the member's (`AnsweredBy`); the real person is kept next to it in
+`decision_tasks.AnsweredByActor`, in the run's journal (`AnsweredByActor`) and the execution log, and in the Ask user
+activity's output **Answered on behalf by** (empty when the member answered themselves).
+
 ## Branches
 
 Trunk-based: `main` always produces an installable bundle; short-lived `feat/...` and `fix/...` branches; a release

@@ -83,6 +83,9 @@ public class AskUser : Activity
 
     [Output(DisplayName = "Answered by")] public Output<string>? AnsweredBy { get; set; }
 
+    [Output(DisplayName = "Answered on behalf by", Description = "The real person, when someone answered while acting as the assignee; empty otherwise.")]
+    public Output<string>? AnsweredByActor { get; set; }
+
     [Output(DisplayName = "Answered at")] public Output<DateTimeOffset>? AnsweredAt { get; set; }
 
     /// <summary>One task per visit of the activity: the same visit run again asks the same question.</summary>
@@ -162,10 +165,14 @@ public class AskUser : Activity
         Choice?.Set(context, answer.Choice);
         Answers?.Set(context, Values(answer.Fields));
         AnsweredBy?.Set(context, answer.UserId);
+        AnsweredByActor?.Set(context, row.AnsweredByActor);
         AnsweredAt?.Set(context, answer.At);
-        context.AddExecutionLogEntry("Answered", $"User {answer.UserId} answered '{answer.Choice}' at {answer.At:O} (task {row.Id}).");
+        context.AddExecutionLogEntry("Answered", row.AnsweredByActor is { } actor
+            ? $"User {actor}, acting as user {answer.UserId}, answered '{answer.Choice}' at {answer.At:O} (task {row.Id})."
+            : $"User {answer.UserId} answered '{answer.Choice}' at {answer.At:O} (task {row.Id}).");
         context.JournalData["Choice"] = answer.Choice;
         context.JournalData["AnsweredBy"] = answer.UserId;
+        if (row.AnsweredByActor is { } by) context.JournalData["AnsweredByActor"] = by;
 
         context.ClearBookmarks();
         // The flowchart counts visits by that mark, but Elsa forgets an activity's input once it has waited.
