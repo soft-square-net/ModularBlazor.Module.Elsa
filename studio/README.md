@@ -64,7 +64,9 @@ display texts are not in the timeline.
 `/studio/elsa/workflows/instances/<run id>/view?tenant=<tenant>&viewer=1` shows one run, without Studio's bar and menu.
 The app then signs in as `elsa-viewer`, which has only the `elsa.view` scope:
 
-- the platform accepts that token on Elsa's API only;
+- the platform accepts that token on Elsa's API and on one request besides it, Content's yes-or-no run check
+  (`GET /api/content/run-records/{type}/{id}/runs/{runId}`), which the
+  [press filter](../docs/content-workflows.md#a-press-and-a-posts-run) asks with it;
 - the module lets it call only the routes that draw a run, none of which writes (`ElsaViewerGate`);
 - every call still needs the user's workflow permission. The viewer adds no right.
 

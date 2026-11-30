@@ -9,11 +9,13 @@ using Elsa.Workflows.Management.Filters;
 using Elsa.Workflows.Management.Materializers;
 using Elsa.Workflows.Runtime;
 using Elsa.Workflows.Runtime.Activities;
+using Elsa.Workflows.Runtime.Entities;
 using Elsa.Workflows.Runtime.Filters;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using soft.square.net.WebApi.Contracts.Runs;
 using soft.square.net.WebApi.Contracts.Security;
 using soft.square.net.WebApi.Contracts.Tenancy;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure;
@@ -72,16 +74,21 @@ public sealed class PressFilterRuns(PostgresServer postgres, ITestOutputHelper o
         public required IConfiguration Settings { get; init; }
         public required ServiceProvider Host { get; init; }
         public Dictionary<string, string> Instances { get; } = [];
+        /// <summary>Content's answers: which posts' runs the caller may see.</summary>
+        public required FakeRunRecords Records { get; init; }
 
         public static async Task<World> StartAsync(PostgresServer postgres, bool runs = false, bool filter = true)
         {
             var settings = new Dictionary<string, string?> { [ElsaPressFilter.Setting] = filter ? "true" : "false" };
             var replica = await Replica.StartAsync(await postgres.NewDatabaseAsync(Ct), new FakePlatform(), new RecordingMessenger(), settings);
+            var records = new FakeRunRecords();
             var world = new World
             {
+                Records = records,
                 Replica = replica,
                 Settings = new ConfigurationBuilder().AddInMemoryCollection(settings).Build(),
-                Host = new ServiceCollection().AddLogging().AddSingleton<ITenantContext, TenantOfRequest>().BuildServiceProvider()
+                Host = new ServiceCollection().AddLogging().AddSingleton<ITenantContext, TenantOfRequest>()
+                    .AddSingleton<IRunRecordAccess>(records).BuildServiceProvider()
             };
             foreach (var (id, label) in new[] { ("a-flow", "a"), ("b-flow", "b"), ("sys-flow", (string?)null) })
             {
@@ -281,6 +288,8 @@ public sealed class PressFilterRuns(PostgresServer postgres, ITestOutputHelper o
                     InstanceId = boundRun, RootInstanceId = boundRun, PressId = "a", PostId = 42,
                     DefinitionId = "sys-flow", CreatedAt = DateTimeOffset.UtcNow
                 }, token), ct));
+        // The timeline answers only a caller who may see the post, so that is whom its flag speaks to.
+        world.Records.Visible.Add(("content:post:42", boundRun));
         var runs = world.Instances.Values.Append(boundRun).ToList();
         string[][] choices = [[], ["tenant"], ["press:a"], ["press:b"]];
         var offered = 0;
@@ -606,10 +615,12 @@ public sealed class PressFilterRuns(PostgresServer postgres, ITestOutputHelper o
 
         var list = await world.CallAsync(PressA, "GET", "/elsa/api/workflow-instances?page=0&pageSize=50");
 
+        // Post runs are in no press's list, its own included; a-flow's run is press b's now.
         list.Status.ShouldBeInRange(200, 299, list.Text);
-        list.DefinitionIds.ShouldBe(["sys-flow"]);
-        list.Json["totalCount"]!.GetValue<int>().ShouldBe(1);
+        list.DefinitionIds.ShouldBe([]);
+        list.Json["totalCount"]!.GetValue<int>().ShouldBe(0);
         var system = world.Instances["sys-flow"];
+        world.Records.Visible.Add(("content:post:1", system));
         (await world.CallAsync(PressA, "GET", $"/elsa/api/workflow-instances/{system}")).Status.ShouldBeInRange(200, 299);
         (await world.CallAsync(PressA, "GET", $"/elsa/api/workflow-instances/{system}/journal")).Status.ShouldBeInRange(200, 299);
         (await world.CallAsync(PressA, "GET", $"/elsa/api/workflow-instances/{world.Instances["a-flow"]}")).Status.ShouldBe(404);
@@ -617,6 +628,116 @@ public sealed class PressFilterRuns(PostgresServer postgres, ITestOutputHelper o
         var row = (await world.StoredAsync("sys-flow")).Split('|')[0];
         (await world.CallAsync(PressA, "GET", $"/elsa/api/workflow-definitions/by-id/{row}")).Status.ShouldBe(404);
         (await world.CallAsync(PressA, "POST", "/elsa/api/workflow-definitions/sys-flow/execute", "{}")).Status.ShouldBe(404);
+    }
+
+    /// <summary>Every call that reads one run, for a run and one of its activity records.</summary>
+    private static (string Method, string Address, string? Body)[] RunReads(string run, ActivityExecutionRecord record) =>
+    [
+        ("GET", $"/elsa/api/workflow-instances/{run}", null),
+        ("GET", $"/elsa/api/workflow-instances/{run}/execution-state", null),
+        ("GET", $"/elsa/api/workflow-instances/{run}/journal", null),
+        ("POST", $"/elsa/api/workflow-instances/{run}/journal?skip=0&take=100", "{}"),
+        ("GET", $"/elsa/api/workflow-instances/{run}/journal/{record.ActivityId}", null),
+        ("GET", $"/elsa/api/workflow-instances/{run}/variables", null),
+        ("GET", $"/elsa/api/activity-executions/list?WorkflowInstanceId={run}&ActivityNodeId={record.ActivityNodeId}", null),
+        ("GET", $"/elsa/api/activity-executions/count?WorkflowInstanceId={run}&ActivityNodeId={record.ActivityNodeId}", null),
+        ("GET", $"/elsa/api/activity-execution-summaries/list?WorkflowInstanceId={run}&ActivityNodeId={record.ActivityNodeId}", null),
+        ("GET", $"/elsa/api/activity-executions/by-id?id={record.Id}", null),
+        ("GET", $"/elsa/api/activity-executions/{record.Id}", null),
+        ("POST", "/elsa/api/activity-executions/report",
+            $"{{\"workflowInstanceId\":\"{run}\",\"activityNodeIds\":[\"{record.ActivityNodeId}\"]}}"),
+    ];
+
+    private static Task<ActivityExecutionRecord> RecordOfAsync(World world, string run) =>
+        world.Replica.InTenantAsync(Tenants.A, async (services, ct) =>
+            (await services.GetRequiredService<IActivityExecutionStore>()
+                .FindManyAsync(new ActivityExecutionRecordFilter { WorkflowInstanceId = run }, ct)).First());
+
+    private static Task BindToPostAsync(World world, string run, string definitionId, int postId, string? root = null) =>
+        world.Replica.Engine.Services.GetRequiredService<IRunBindings>().InStoreAsync(Tenants.A, (store, ct) =>
+            store.AddAsync(new RunBindingRow
+            {
+                InstanceId = run, RootInstanceId = root ?? run, ProjectId = Guid.NewGuid(), PostId = postId, PressId = "a",
+                SectionId = Guid.NewGuid(), DefinitionId = definitionId, CreatedAt = DateTimeOffset.UtcNow
+            }, ct), Ct);
+
+    /// <summary>
+    /// A post's run takes the press's right and Content's yes, on every call that reads it. Content is asked about the
+    /// post's main run; a yes about another post or run opens nothing, and a yes that goes away closes the run at once.
+    /// </summary>
+    [Fact]
+    public async Task A_press_reads_a_posts_run_only_while_it_may_see_the_post()
+    {
+        await using var world = await World.StartAsync(postgres, runs: true);
+        await world.Replica.WaitUntilSuspendedAsync(Tenants.A, world.Instances.Count);
+        // Post 42's main run, and a content's run of it that runs the tenant's own system workflow.
+        var main = world.Instances["a-flow"];
+        var content = world.Instances["sys-flow"];
+        await BindToPostAsync(world, main, "a-flow", 42);
+        await BindToPostAsync(world, content, "sys-flow", 42, root: main);
+        var records = new Dictionary<string, ActivityExecutionRecord>
+        {
+            [main] = await RecordOfAsync(world, main), [content] = await RecordOfAsync(world, content)
+        };
+
+        async Task ExpectAsync(Caller caller, bool opens, string because)
+        {
+            foreach (var (run, record) in records)
+            foreach (var (method, address, body) in RunReads(run, record))
+            {
+                var answer = await world.CallAsync(caller, method, address, body);
+                if (opens) answer.Status.ShouldBeInRange(200, 299, $"{because}: {method} {address}: {answer.Text}");
+                else answer.Status.ShouldBe(404, $"{because}: {method} {address}: {answer.Text}");
+            }
+        }
+
+        await ExpectAsync(PressA, false, "Content has not said yes");
+        // Yes to another post, to this post with the content's own run id, and under another module's name.
+        world.Records.Visible.Add(("content:post:41", main));
+        world.Records.Visible.Add(("content:post:42", content));
+        world.Records.Visible.Add(("other:post:42", main));
+        await ExpectAsync(PressA, false, "a yes about something else");
+
+        world.Records.Visible.Add(("content:post:42", main));
+        await ExpectAsync(PressA, true, "the press sees the post");
+        world.Records.Asked.ShouldContain("content:post:42");
+        // Seeing the post adds nothing to the workflow right: not another press's, and no acting on the run.
+        await ExpectAsync(new Caller(["press:b"]), false, "another press");
+        (await world.CallAsync(PressA, "GET", $"/elsa/api/workflow-instances/{main}/export")).Status.ShouldBe(403);
+        (await world.CallAsync(PressA, "POST", $"/elsa/api/cancel/workflow-instances/{main}", "{}")).Status.ShouldBe(403);
+
+        // Visible or not, no post's run is listed or counted.
+        var list = await world.CallAsync(PressA, "GET", "/elsa/api/workflow-instances?page=0&pageSize=50");
+        list.Status.ShouldBeInRange(200, 299, list.Text);
+        list.DefinitionIds.ShouldBe([]);
+        list.Json["totalCount"]!.GetValue<int>().ShouldBe(0);
+
+        world.Records.Visible.Remove(("content:post:42", main));
+        await ExpectAsync(PressA, false, "the access is gone");
+
+        // The right for the whole tenant is not held to posts: Content is not asked, and the list is whole.
+        var before = world.Records.Asked.Count;
+        await ExpectAsync(Admin, true, "the whole tenant");
+        (await world.CallAsync(Admin, "GET", "/elsa/api/workflow-instances?page=0&pageSize=50"))
+            .DefinitionIds.ShouldBe(["a-flow", "b-flow", "sys-flow"]);
+        world.Records.Asked.Count.ShouldBe(before);
+    }
+
+    /// <summary>A run without a post has nothing to ask about: the press's right alone decides, as before.</summary>
+    [Fact]
+    public async Task A_run_without_a_post_stays_with_its_press_and_Content_is_not_asked()
+    {
+        await using var world = await World.StartAsync(postgres, runs: true);
+        await world.Replica.WaitUntilSuspendedAsync(Tenants.A, world.Instances.Count);
+        var run = world.Instances["a-flow"];
+        var record = await RecordOfAsync(world, run);
+
+        foreach (var (method, address, body) in RunReads(run, record))
+            (await world.CallAsync(PressA, method, address, body)).Status.ShouldBeInRange(200, 299, $"{method} {address}");
+
+        world.Records.Asked.ShouldBeEmpty();
+        (await world.CallAsync(PressA, "GET", "/elsa/api/workflow-instances?page=0&pageSize=50"))
+            .DefinitionIds.ShouldBe(["a-flow"]);
     }
 
     [Fact]
