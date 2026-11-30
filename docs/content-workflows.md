@@ -22,8 +22,11 @@ Upgrade Content first. Content's per-tenant workflow switch stays **off** until 
 | `Elsa:PressFilter` | `false` | Elsa's API is checked by the press of each workflow and run, and web request activities are gone |
 | `Elsa:Newsroom:TestStart` | `false` | a post run can be started by hand |
 
-All three are off by default. In every mode each tenant gets the two default workflows, and the run activities follow
-the rules below.
+All three are off by default. In every mode the run activities follow the rules below. With an engine per tenant each
+tenant gets the two default workflows. **In one shared database only one tenant gets them**: Elsa's unique index on a
+definition's id and version has no tenant column, so the import for any other tenant fails (PostgreSQL error `23505` on
+`IX_WorkflowDefinition_DefinitionId_Version`) and the platform keeps that tenant not ready. With more than one tenant,
+turn `Elsa:PerTenantDatabases` on.
 
 ## One engine per tenant
 

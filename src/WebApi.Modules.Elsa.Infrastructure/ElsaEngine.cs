@@ -53,6 +53,11 @@ internal sealed class ElsaEngine : IElsaRunner, IAsyncDisposable
     private readonly List<IHostedService> _running = [];
     private readonly TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly SemaphoreSlim _refresh = new(1, 1);
+    // The only cancellation Elsa sees while it activates tenants: that the engine stops. Elsa only logs a cancelled
+    // activation and never repeats it, which leaves the tenant without activities until a restart.
+    private readonly CancellationTokenSource _stopping = new();
+    private readonly Lock _startGate = new();
+    private Task? _start;
 
     /// <param name="configureElsa">Adds to Elsa's setup; for tests.</param>
     /// <param name="configureServices">Replaces services of the engine's container; for tests.</param>
@@ -208,8 +213,17 @@ internal sealed class ElsaEngine : IElsaRunner, IAsyncDisposable
         return app.Build();
     }
 
-    /// <summary>Starts Elsa's hosted services (migrations, tenant activation, background dispatchers), in order.</summary>
-    public async Task StartAsync(CancellationToken cancellationToken)
+    /// <summary>
+    /// Starts Elsa's hosted services (migrations, tenant activation, background dispatchers), in order, once. The
+    /// token ends the caller's wait only: the start goes on, and only <see cref="StopAsync"/> cancels it.
+    /// </summary>
+    public Task StartAsync(CancellationToken cancellationToken)
+    {
+        lock (_startGate) _start ??= StartElsaAsync(_stopping.Token);
+        return _start.WaitAsync(cancellationToken);
+    }
+
+    private async Task StartElsaAsync(CancellationToken stopping)
     {
         // The background work these services start keeps the context.
         using var context = InModuleLoadContext();
@@ -217,12 +231,15 @@ internal sealed class ElsaEngine : IElsaRunner, IAsyncDisposable
         {
             foreach (var service in _services.GetServices<IHostedService>())
             {
+                stopping.ThrowIfCancellationRequested();
                 var lifecycle = service as IHostedLifecycleService;
-                if (lifecycle is not null) await lifecycle.StartingAsync(cancellationToken);
-                await service.StartAsync(cancellationToken);
+                if (lifecycle is not null) await lifecycle.StartingAsync(stopping);
+                await service.StartAsync(stopping);
                 _running.Add(service);
-                if (lifecycle is not null) await lifecycle.StartedAsync(cancellationToken);
+                if (lifecycle is not null) await lifecycle.StartedAsync(stopping);
             }
+
+            stopping.ThrowIfCancellationRequested(); // Elsa may have swallowed it
             _started.TrySetResult();
         }
         catch (Exception exception)
@@ -234,24 +251,43 @@ internal sealed class ElsaEngine : IElsaRunner, IAsyncDisposable
 
     public async Task StopAsync(CancellationToken cancellationToken)
     {
+        Task? start;
+        lock (_startGate) start = _start;
+        if (start is { IsCompleted: false })
+        {
+            await _stopping.CancelAsync();
+            // How the start ended is the start's caller's to report.
+            await ((Task)start.WaitAsync(cancellationToken)).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            cancellationToken.ThrowIfCancellationRequested();
+        }
+
         for (var i = _running.Count - 1; i >= 0; i--)
             await _running[i].StopAsync(cancellationToken);
         _running.Clear();
+        await _stopping.CancelAsync(); // after Elsa drained: ends a tenant activation that still runs
+        await _refresh.WaitAsync(cancellationToken); // and waits for it, before anything is disposed
+        _refresh.Release();
         await _services.GetRequiredService<StoppableScheduler>().StopAllAsync();
     }
 
     /// <summary>
     /// Makes Elsa pick up the tenant directory's current tenants (the startup tasks of a new one). The host calls it
-    /// for every tenant before the module serves it.
+    /// for every tenant before the module serves it. As with <see cref="StartAsync"/>, the token ends the caller's wait
+    /// only.
     /// </summary>
     public async Task RefreshTenantsAsync(CancellationToken cancellationToken)
     {
         await _started.Task.WaitAsync(cancellationToken);
-        await _refresh.WaitAsync(cancellationToken);
+        await RefreshAsync(_stopping.Token).WaitAsync(cancellationToken);
+    }
+
+    private async Task RefreshAsync(CancellationToken stopping)
+    {
+        await _refresh.WaitAsync(stopping);
         try
         {
             using var context = InModuleLoadContext();
-            await _services.GetRequiredService<ITenantService>().RefreshAsync(cancellationToken);
+            await _services.GetRequiredService<ITenantService>().RefreshAsync(stopping);
         }
         finally { _refresh.Release(); }
     }
@@ -304,17 +340,31 @@ internal sealed class ElsaEngine : IElsaRunner, IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        _refresh.Dispose();
+        // Not disposed: a refresh that its caller left behind may still hold them.
         await _services.DisposeAsync();
     }
 }
 
-/// <summary>Runs the engine as one of the module's hosted services.</summary>
-internal sealed class ElsaEngineService(ElsaEngine engine) : IHostedService
+/// <summary>
+/// Runs the engine as one of the module's hosted services. The platform gives a module's hosted services a few seconds
+/// to start (<c>HostedServiceTimeout</c>, all together), and Elsa's first start on an empty database can take longer. So
+/// the engine starts in the background: its users wait for it, requests answer 503 meanwhile, and a start that fails is
+/// the platform's to report as this service's fault.
+/// </summary>
+internal sealed class ElsaEngineService(ElsaEngine engine) : BackgroundService
 {
-    public Task StartAsync(CancellationToken cancellationToken) => engine.StartAsync(cancellationToken);
+    // Not the stopping token: it is linked to the host's start token, which the host cancels when starting takes long.
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        await Task.Yield();
+        await engine.StartAsync(CancellationToken.None);
+    }
 
-    public Task StopAsync(CancellationToken cancellationToken) => engine.StopAsync(cancellationToken);
+    public override async Task StopAsync(CancellationToken cancellationToken)
+    {
+        await engine.StopAsync(cancellationToken);
+        await base.StopAsync(cancellationToken);
+    }
 }
 
 /// <summary>The host runs this for every active tenant, and again for one added or re-activated later.</summary>
