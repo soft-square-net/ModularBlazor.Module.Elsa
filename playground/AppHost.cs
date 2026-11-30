@@ -3,7 +3,7 @@
 // newsroom workflows call run on the "core" pool. The WebApis load every module straight from its build output
 // (Modules:Local, Development only): change code, rebuild, restart the pool in the dashboard.
 //
-//   identity (5090)  registers the service client "elsa-workflows"
+//   identity (5090)  registers the service clients "elsa-workflows", "organization-connector", "shifts-organization"
 //
 //   postgres ─► core (5081)      Organization (central + its own connector), Shifts, DynamicFields, Content
 //            └► workflow (5082)  Elsa                            ◄── gateway (5080) ◄── blzwebclient (5070)
@@ -34,12 +34,14 @@ const string GatewayUrl = "http://localhost:5080";
 // The service client the Elsa module signs in with (client credentials, scope "api"). Its secret comes from the app
 // host's user-secrets (dotnet user-secrets set Parameters:elsa-client-secret <value> --project playground); without
 // one it is the development value of the platform's identity service. DEVELOPMENT ONLY: never a real secret here.
-// The identity service registers one configurable service client, so the playground's Organization connector and the
-// Shifts module sign in with it too. A real deployment gives each its own client.
+// Only the Elsa module signs in with it. Organization's connector and Shifts have clients of their own, registered
+// from the identity service's Identity:ServiceClients list (the platform must have that setting); they need no grant.
 const string ElsaClientId = "elsa-workflows";
-var elsaClientSecret = string.IsNullOrEmpty(builder.Configuration["Parameters:elsa-client-secret"])
-    ? builder.AddParameter("elsa-client-secret", "dev-elsa-workflows-secret", secret: true)
-    : builder.AddParameter("elsa-client-secret", secret: true);
+const string OrganizationClientId = "organization-connector";
+const string ShiftsClientId = "shifts-organization";
+var elsaClientSecret = ClientSecret("elsa-client-secret", "dev-elsa-workflows-secret");
+var organizationSecret = ClientSecret("organization-connector-secret", "dev-organization-connector-secret");
+var shiftsSecret = ClientSecret("shifts-organization-secret", "dev-shifts-organization-secret");
 
 // ---------------------------------------------------------------- infrastructure
 
@@ -63,6 +65,10 @@ var identity = builder.AddProject<Projects.WebApi_Identity_Server>("identity", l
     .WithEnvironment("Identity__Issuer", Issuer)
     .WithEnvironment("Identity__ElsaClient__ClientId", ElsaClientId)
     .WithEnvironment("Identity__ElsaClient__ClientSecret", elsaClientSecret)
+    .WithEnvironment("Identity__ServiceClients__0__ClientId", OrganizationClientId)
+    .WithEnvironment("Identity__ServiceClients__0__ClientSecret", organizationSecret)
+    .WithEnvironment("Identity__ServiceClients__1__ClientId", ShiftsClientId)
+    .WithEnvironment("Identity__ServiceClients__1__ClientSecret", shiftsSecret)
     .WithEnvironment("Identity__Seed__Users__3__Email", "globex-admin@modular.local")
     .WithEnvironment("Identity__Seed__Users__3__Password", "Dev-GlobexAdmin-2026!")
     .WithEnvironment("Identity__Seed__Users__3__DisplayName", "Globex Admin")
@@ -122,18 +128,18 @@ core.WithEnvironment("Platform__DeploymentId", "elsa-playground")
     .WithEnvironment("Tenancy__Seeds__Interval", "00:00:15")
     .WithEnvironment(Org + "Mode", "Central")
     .WithEnvironment(Org + "TrustedIssuers", Issuer)
-    .WithEnvironment(Org + "ServiceClients", ElsaClientId)
+    .WithEnvironment(Org + "ServiceClients", OrganizationClientId)
     .WithEnvironment(Org + "CentralUrl", GatewayUrl + "/api/organization/")
     .WithEnvironment(Org + "TokenEndpoint", Issuer + "connect/token")
-    .WithEnvironment(Org + "ClientId", ElsaClientId)
+    .WithEnvironment(Org + "ClientId", OrganizationClientId)
     .WithEnvironment(Org + "ClientScope", "api")
-    .WithEnvironment(Org + "ClientSecret", elsaClientSecret)
+    .WithEnvironment(Org + "ClientSecret", organizationSecret)
     .WithEnvironment(Org + "PollInterval", "00:00:10")
     .WithEnvironment(ShiftsOrg + "BaseUrl", GatewayUrl + "/")
     .WithEnvironment(ShiftsOrg + "TokenEndpoint", Issuer + "connect/token")
-    .WithEnvironment(ShiftsOrg + "ClientId", ElsaClientId)
+    .WithEnvironment(ShiftsOrg + "ClientId", ShiftsClientId)
     .WithEnvironment(ShiftsOrg + "ClientScope", "api")
-    .WithEnvironment(ShiftsOrg + "ClientSecret", elsaClientSecret)
+    .WithEnvironment(ShiftsOrg + "ClientSecret", shiftsSecret)
     .WithEnvironment("Modules__Settings__content__Content__ApiBaseUrl", GatewayUrl)
     // The workflows assign the work of NewsRoom's posts; the desk's other posts are assigned by hand. A review whose
     // reviewer lost the right goes back to the queue after a short grace, for check-newsroom.ps1.
@@ -195,6 +201,12 @@ builder.AddExecutable("seed-grants", windows ? "powershell" : "pwsh", Metadata("
     .WaitFor(gateway);
 
 builder.Build().Run();
+
+// A service client's secret: the app host's user secret Parameters:{name}, else the development-only value.
+IResourceBuilder<ParameterResource> ClientSecret(string name, string developmentValue) =>
+    string.IsNullOrEmpty(builder.Configuration[$"Parameters:{name}"])
+        ? builder.AddParameter(name, developmentValue, secret: true)
+        : builder.AddParameter(name, secret: true);
 
 // One WebApi pool (a single replica): the same image, told apart by configuration. Each pool keeps its own module
 // catalog in playground/.data/<pool>; the broker keeps their caches in step.
