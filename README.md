@@ -73,8 +73,12 @@ any other playground first. Data stays in the Docker volume `elsa-playground-dat
   `globex-admin@modular.local` (added by `AppHost.cs`).
 - **Service client** `elsa-workflows`. Its secret is the app host's `Parameters:elsa-client-secret` user secret
   (`dotnet user-secrets set Parameters:elsa-client-secret <value> --project playground`), else a development-only
-  value. Never put a real secret in the repo. The identity service has one configurable service client, so here
-  Organization and Shifts sign in with it too; a real deployment gives each its own.
+  value. Never put a real secret in the repo. Only the workflow engine signs in with it.
+- **Connector clients.** Organization's connector signs in as `organization-connector` (the one entry of
+  `Organization:ServiceClients`) and Shifts reads Organization's units as `shifts-organization`. Neither needs a grant.
+  Their secrets are `Parameters:organization-connector-secret` and `Parameters:shifts-organization-secret`, with the
+  same development-only fallback. The platform registers them from `Identity:ServiceClients`, so the playground needs
+  a platform that has that setting; with an older one both are refused a token.
 - **Grants.** The `seed-grants` resource (`playground/seed-grants.ps1`, safe to rerun) gives `elsa-workflows`, in each
   tenant, `content.unit.assign`, `content.publish`, `shifts.view`, `newsroom.workflow`, `org.read` and
   `dynamicfields.read` (why each: [src/README.md](src/README.md#grants)). It only adds: a data volume from an earlier
