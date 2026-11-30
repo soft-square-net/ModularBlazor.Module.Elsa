@@ -46,7 +46,7 @@ public sealed class DecisionStore(WorkflowEventsDbContext db, IIntegrationEvents
             ActivityId = task.ActivityId,
             Question = JsonSerializer.Serialize(task.Question, JsonSerializerOptions.Web),
             AssigneeUserId = task.Assignee.UserId,
-            AssigneeUnitId = task.Assignee.UnitId,
+            AssigneeUnitId = AsShiftsWrite(task.Assignee.UnitId),
             AssigneePermission = task.Assignee.Permission,
             Authorization = task.Authorization,
             DueAt = task.DueAt?.ToUniversalTime(),
@@ -69,6 +69,50 @@ public sealed class DecisionStore(WorkflowEventsDbContext db, IIntegrationEvents
         }
 
         return row;
+    }
+
+    /// <summary>
+    /// A unit's id as the shift grants write it in their scope (<c>unit:{32 hex digits}</c>). Who may answer
+    /// (<see cref="DecisionAccess"/>) and "My work" compare it as text, while a run's variables, and whoever writes a
+    /// workflow, may give it with dashes. Another way of writing the same id names the same unit; any other text stays.
+    /// </summary>
+    private static string? AsShiftsWrite(string? unitId) => Guid.TryParse(unitId, out var id) ? id.ToString("N") : unitId;
+
+    /// <summary>
+    /// Open questions whose unit may be written in another way than the shifts write it, a page at a time by id: those
+    /// stored before <see cref="CreateAsync"/> rewrote it. See <see cref="RewriteUnitAsync"/>.
+    /// </summary>
+    public async Task<IReadOnlyList<DecisionTaskRow>> OpenWithDashedUnitAsync(string afterId, int take,
+        CancellationToken ct) =>
+        await db.Set<DecisionTaskRow>().AsNoTracking()
+            .Where(t => t.State == DecisionTaskState.Open && t.AssigneeUnitId != null && t.AssigneeUnitId.Contains("-") &&
+                        string.Compare(t.Id, afterId) > 0)
+            .OrderBy(t => t.Id)
+            .Take(take)
+            .ToListAsync(ct);
+
+    /// <summary>
+    /// Writes an open question's unit as the shifts do, and tells "My work", which keeps its own copy: until then the
+    /// people asked neither see the task nor may answer it. False when there is nothing to change.
+    /// </summary>
+    public async Task<bool> RewriteUnitAsync(string id, CancellationToken ct)
+    {
+        if (await FindAsync(id, ct) is not { State: DecisionTaskState.Open } row) return false;
+        var unit = AsShiftsWrite(row.AssigneeUnitId);
+        if (unit == row.AssigneeUnitId) return false;
+        row.AssigneeUnitId = unit;
+        row.Version++;
+        events.PublishWorkItemAssigned(Snapshot(row, row.ReadQuestion()), row.Assignee.ToWorkItemAssignee());
+        try
+        {
+            await db.SaveChangesAsync(ct);
+            return true;
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            db.ChangeTracker.Clear(); // changed by another request first; the next sweep looks again
+            return false;
+        }
     }
 
     /// <summary>

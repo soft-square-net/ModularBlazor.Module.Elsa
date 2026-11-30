@@ -73,11 +73,17 @@ internal sealed class FakeGrants : IGrantStore
     private readonly ConcurrentBag<AccessGrant> _grants = [];
 
     /// <summary>A grant a shift wrote, from an hour ago until <paramref name="until"/>.</summary>
-    public void OnShift(string user, string unit, string permission, DateTimeOffset? until = null) =>
-        Add(user, permission, $"unit:{unit}", GrantSources.Shift("1"), until ?? DateTimeOffset.UtcNow.AddHours(1));
+    public void OnShift(string user, Guid unit, string permission, DateTimeOffset? until = null) =>
+        Add(user, permission, Scope(unit), GrantSources.Shift("1"), until ?? DateTimeOffset.UtcNow.AddHours(1));
 
-    public void Standing(string user, string unit, string permission) =>
-        Add(user, permission, $"unit:{unit}", GrantSources.Standing, null);
+    public void Standing(string user, Guid unit, string permission) =>
+        Add(user, permission, Scope(unit), GrantSources.Standing, null);
+
+    /// <summary>
+    /// A unit's scope as Shifts writes it (Organization's <c>UnitScopes.Of</c>): 32 hex digits, no dashes. Never built
+    /// from the text a question is asked with, so that the two have to meet on their own.
+    /// </summary>
+    private static string Scope(Guid unit) => $"unit:{unit:N}";
 
     private void Add(string user, string permission, string scope, string source, DateTimeOffset? until) =>
         _grants.Add(new AccessGrant(Guid.NewGuid(), Tenants.A, user, permission, scope, DateTimeOffset.UtcNow.AddHours(-1),
