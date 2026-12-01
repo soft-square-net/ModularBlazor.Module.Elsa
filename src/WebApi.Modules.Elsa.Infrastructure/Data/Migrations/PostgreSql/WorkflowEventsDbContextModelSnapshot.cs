@@ -123,6 +123,9 @@ namespace soft.square.net.WebApi.Modules.Elsa.Infrastructure.Data.Migrations.Pos
                     b.Property<int?>("ApproversActionVersion")
                         .HasColumnType("integer");
 
+                    b.Property<bool>("AskedOfRecord")
+                        .HasColumnType("boolean");
+
                     b.Property<string>("AssigneePermission")
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)");
@@ -160,6 +163,9 @@ namespace soft.square.net.WebApi.Modules.Elsa.Infrastructure.Data.Migrations.Pos
                     b.Property<string>("Question")
                         .IsRequired()
                         .HasColumnType("text");
+
+                    b.Property<long?>("RecordVersion")
+                        .HasColumnType("bigint");
 
                     b.Property<string>("State")
                         .IsRequired()

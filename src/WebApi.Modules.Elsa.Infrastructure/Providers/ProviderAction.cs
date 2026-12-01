@@ -44,7 +44,8 @@ public sealed class ProviderAction : ProviderActivity
     public Input<string?> DecisionChoice { get; set; } = default!;
 
     [Input(DisplayName = "Expected version", Category = "Advanced",
-        Description = "Optional: the record's version to act on. Empty: the version the module last said.")]
+        Description = "Optional: the record's version to act on. Empty: the version the module last said. " +
+                      "Leave empty for a step that carries out a decision: it acts on the version the person was asked about.")]
     public Input<string?> ExpectedVersion { get; set; } = default!;
 
     [Output(DisplayName = "Version", Description = "The record's version after the command.")]
@@ -157,8 +158,10 @@ public sealed class ProviderAction : ProviderActivity
         WorkflowActionDefinition action, string tenant, string commandId)
     {
         var input = Input(context, action);
-        var expected = Expected(context, run);
-        var decision = await DecideAsync(context, run, action, tenant, commandId);
+        var answered = await AnsweredAsync(context, run, action, tenant);
+        // Before the answer is spent: a command that cannot be built leaves it unused.
+        var expected = Expected(context, run, answered);
+        var decision = answered is null ? null : await SpendAsync(context, answered, tenant, commandId);
         var envelope = new WorkflowCommandEnvelope(commandId, run.InstanceId, run.Record, run.Area, expected, decision, input);
         var row = new RunCommandRow
         {
@@ -170,10 +173,26 @@ public sealed class ProviderAction : ProviderActivity
             .InStoreAsync(tenant, (store, token) => store.AddCommandAsync(row, token), context.CancellationToken);
     }
 
-    private static long Expected(ActivityExecutionContext context, RecordRunRow run)
+    /// <summary>
+    /// The version the command acts on. A person's answer is about the record as it was when they were asked, so a
+    /// command that carries one out expects that version: neither a newer one the module has told of since, nor one
+    /// the workflow writes. A question stored before the engine kept the version is carried out as before.
+    /// </summary>
+    private static long Expected(ActivityExecutionContext context, RecordRunRow run, Answered? answered)
     {
         var action = (ProviderAction)context.Activity;
         var written = action.ExpectedVersion is null ? null : context.Get(action.ExpectedVersion);
+        if (answered is { Task.AskedOfRecord: true })
+        {
+            if (!string.IsNullOrWhiteSpace(written))
+                throw new InvalidOperationException(
+                    $"The answer of step '{answered.Step}' is about the version that was asked about: " +
+                    "leave Expected version of this step empty.");
+            return answered.Task.RecordVersion ?? throw new InvalidOperationException(
+                $"The module had not said which version {run.Record} had when step '{answered.Step}' asked, " +
+                "so its answer cannot be sent.");
+        }
+
         if (!string.IsNullOrWhiteSpace(written))
             return long.TryParse(written, NumberStyles.Integer, CultureInfo.InvariantCulture, out var version)
                 ? version
@@ -229,12 +248,15 @@ public sealed class ProviderAction : ProviderActivity
         };
     }
 
+    /// <summary>A question of this run that was answered with the choice this step carries out.</summary>
+    private sealed record Answered(DecisionTaskRow Task, string Person, string Step);
+
     /// <summary>
-    /// The decision the command carries, from this run's own decision tasks, spent for this command. Null when the
-    /// workflow names no decision step.
+    /// The answer the command would carry, from this run's own decision tasks. Null when the workflow names no decision
+    /// step. It is not spent yet.
     /// </summary>
-    private async Task<WorkflowCommandDecision?> DecideAsync(ActivityExecutionContext context, RecordRunRow run,
-        WorkflowActionDefinition action, string tenant, string commandId)
+    private async Task<Answered?> AnsweredAsync(ActivityExecutionContext context, RecordRunRow run,
+        WorkflowActionDefinition action, string tenant)
     {
         var step = Text(context, DecisionStep);
         var choice = Text(context, DecisionChoice);
@@ -260,11 +282,18 @@ public sealed class ProviderAction : ProviderActivity
             throw new InvalidOperationException(
                 $"Step '{step}' asked who holds '{task.AssigneePermission}'; action '{action.Key}' takes " +
                 $"'{action.DecisionPermission}'.");
-        var used = await decisions.InStoreAsync(tenant,
-            (store, token) => store.UseAsync(task.Id, commandId, token), context.CancellationToken);
+        return new Answered(task, person, step);
+    }
+
+    /// <summary>The decision the command carries: the answer, spent for this command.</summary>
+    private static async Task<WorkflowCommandDecision> SpendAsync(ActivityExecutionContext context, Answered answered,
+        string tenant, string commandId)
+    {
+        var used = await context.GetRequiredService<IDecisionBoard>().InStoreAsync(tenant,
+            (store, token) => store.UseAsync(answered.Task.Id, commandId, token), context.CancellationToken);
         return used == commandId
-            ? new WorkflowCommandDecision(person, task.Id)
-            : throw new InvalidOperationException($"The answer of step '{step}' was already used: ask again.");
+            ? new WorkflowCommandDecision(answered.Person, answered.Task.Id)
+            : throw new InvalidOperationException($"The answer of step '{answered.Step}' was already used: ask again.");
     }
 
     /// <summary>The one Ask user step with this id, else the one with this name.</summary>
