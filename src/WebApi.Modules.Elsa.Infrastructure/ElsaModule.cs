@@ -49,7 +49,7 @@ public sealed class ElsaModule : IRuntimeModule, IModulePipeline
             {
                 PagePattern = "workflow-problems/{id}",
                 ClosedStates = [ProblemStore.ClosedItem],
-                Titles = new Dictionary<string, string> { ["en"] = "Workflow problem", ["ar"] = "مشكلة في سير عمل" },
+                Titles = new Dictionary<string, string> { ["en"] = "Workflow problem", ["ar"] = "مشكلة في سير العمل" },
                 StateTitles = new Dictionary<string, IReadOnlyDictionary<string, string>>
                 {
                     [ProblemStore.OpenItem] = new Dictionary<string, string> { ["en"] = "Open", ["ar"] = "مفتوحة" },

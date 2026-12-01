@@ -165,7 +165,7 @@
   }
 
   private RenderFragment Card(Problem problem) => @<article class="mud-paper mud-elevation-1" style="padding: 1rem; margin-block-end: 0.75rem;" @key="problem.Id">
-    <h3 class="mud-typography mud-typography-subtitle1"><bdi dir="ltr">@problem.Record</bdi></h3>
+    <h3 class="mud-typography mud-typography-subtitle1" style="overflow-wrap: anywhere;"><bdi dir="ltr">@problem.Record</bdi></h3>
     <p class="mud-typography mud-typography-body1">@L[ProblemTexts.Why(problem.Reason)]</p>
     <p class="mud-typography mud-typography-body2">
       @if (problem.ClosedAt is { } over)

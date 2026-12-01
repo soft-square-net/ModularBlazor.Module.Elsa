@@ -223,6 +223,7 @@ runs that a module's record started. The newsroom's own runs are not watched.
   the record the notice named. A notice that the engine **drops** (for example, a workflow of another domain) is only
   logged, as before.
 * **Settings:** `Elsa:Problems:After` (15 minutes) and `Elsa:Problems:SweepInterval` (30 seconds).
+  A changed setting of the `elsa` module takes effect only after the hosts that run it are restarted.
 * **The page** is the client module `soft.square.net.Module.Elsa.dll` (route `workflow-problems`): upload it on Client
   Modules. Its menu entry is shown to holders of `workflow.run`; contacts open it from My work. It and naming contacts
   need **platform 1.0.0-preview.15** or later.
