@@ -168,7 +168,11 @@ public class AskUser : Activity
 
         if (asks)
         {
-            task = task with { Question = await DecisionNotices.AddAsync(context, this, question) };
+            task = task with
+            {
+                Question = await DecisionNotices.AddAsync(context, this, question),
+                Record = await RecordAsync(context)
+            };
             row = await board.InStoreAsync(TenantOf(context), (store, ct) => store.CreateAsync(task, ct),
                 context.CancellationToken);
         }
@@ -199,6 +203,19 @@ public class AskUser : Activity
                 : assignee.UserId is { } user
                     ? $"Asked user {user} (task {id})."
                     : $"Asked the shifts of unit {assignee.UnitId} that grant {assignee.Permission} (task {id}).");
+    }
+
+    /// <summary>
+    /// In a run that a module's record started: the record's version now, which the answer will be about. Read as late
+    /// as can be before the question is stored; a version that arrives after it is not what was asked about.
+    /// </summary>
+    private static async Task<AskedRecord?> RecordAsync(ActivityExecutionContext context)
+    {
+        var run = await context.GetRequiredService<IProviderBoard>().FindRunAsync(TenantOf(context),
+            context.WorkflowExecutionContext.Id, context.CancellationToken);
+        return run is not null && run.DefinitionId == context.WorkflowExecutionContext.Workflow.Identity.DefinitionId
+            ? new AskedRecord(run.RecordVersion)
+            : null;
     }
 
     /// <summary>

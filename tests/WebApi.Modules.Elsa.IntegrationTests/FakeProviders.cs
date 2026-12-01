@@ -67,6 +67,11 @@ internal sealed class FakeProviders : HttpMessageHandler
             JsonSerializer.SerializeToElement(payload ?? new { reason = "holiday", version = 1 }));
     }
 
+    /// <summary>The record was changed and now has this version.</summary>
+    public void Changed(string occurrence, string record, long version, string area = "unit:people") =>
+        Occurrences[occurrence] = request => new WorkflowEventConfirmation(request.RunId, record, area,
+            Payload: JsonSerializer.SerializeToElement(new { version }));
+
     public void Withdrawn(string occurrence, string record, string area = "unit:people") =>
         Occurrences[occurrence] = request => new WorkflowEventConfirmation(request.RunId, record, area);
 
@@ -108,7 +113,12 @@ internal sealed class FakeProviders : HttpMessageHandler
                         """{"type":"object","properties":{"reason":{"type":"string"},"version":{"type":"integer"}},"required":["reason"]}""")
                 },
                 new WorkflowEventDefinition("withdrawn", 1, "request", WorkflowEventKinds.Signal,
-                    "workflow/requests/{id}/confirm-withdrawn", Titles("Withdrawn"))
+                    "workflow/requests/{id}/confirm-withdrawn", Titles("Withdrawn")),
+                new WorkflowEventDefinition("changed", 1, "request", WorkflowEventKinds.Signal,
+                    "workflow/requests/{id}/confirm-changed", Titles("Changed"))
+                {
+                    PayloadSchema = Schema("""{"type":"object","properties":{"version":{"type":"integer"}}}""")
+                }
             ]
         };
         var providers = Active ? new[] { new WorkflowProvider(Module, "1.0.0", workflows, Definitions.ToList()) } : [];

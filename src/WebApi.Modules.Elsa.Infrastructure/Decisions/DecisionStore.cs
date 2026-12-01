@@ -52,6 +52,8 @@ public sealed class DecisionStore(WorkflowEventsDbContext db, IIntegrationEvents
             ApproversAction = task.Approvers?.ActionKey,
             ApproversActionVersion = task.Approvers?.ActionVersion,
             Authorization = task.Authorization,
+            AskedOfRecord = task.Record is not null,
+            RecordVersion = task.Record?.Version,
             DueAt = task.DueAt?.ToUniversalTime(),
             CreatedAt = clock.GetUtcNow(),
             State = DecisionTaskState.Open,

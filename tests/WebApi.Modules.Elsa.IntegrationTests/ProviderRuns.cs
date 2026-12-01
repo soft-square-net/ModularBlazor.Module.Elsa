@@ -463,6 +463,122 @@ public sealed partial class ProviderRuns(PostgresServer postgres) : IAsyncLifeti
             .ShouldBe(command.GetProperty("commandId").GetString());
     }
 
+    // The version that was asked about
+
+    [Fact]
+    public async Task AnAnswerActsOnTheVersionItWasAskedAbout()
+    {
+        await StartEngineAsync();
+        await PublishAsync(Decided());
+        var task = await RecordAskedAsync();
+        (task.AskedOfRecord, task.RecordVersion).ShouldBe((true, 1L));
+
+        await ChangedAsync(2); // the record changes while the question is open
+        await AnswerAsync("maya", task.Id, "approve");
+        await SweepUntilFinishedAsync();
+
+        // The module is told which version was decided on, so that it can refuse to apply it to another.
+        _providers.Commands.ShouldHaveSingleItem().Json.GetProperty("expectedVersion").GetInt64().ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task AQuestionAskedAfterAChangeIsAboutTheNewVersion()
+    {
+        await StartEngineAsync();
+        var remind = Remind(); // the module answers with version 2
+        var ask = Ask();
+        var approve = Approve("approve-step");
+        await PublishAsync(new Flowchart
+        {
+            Id = "root", Start = remind, Activities = { remind, ask, approve },
+            Connections =
+            {
+                new Connection(new Endpoint(remind, "done"), new Endpoint(ask)),
+                new Connection(new Endpoint(ask, "approve"), new Endpoint(approve))
+            }
+        });
+        var task = await RecordAskedAsync();
+        task.RecordVersion.ShouldBe(2);
+
+        await AnswerAsync("maya", task.Id, "approve");
+        await SweepUntilFinishedAsync();
+
+        _providers.Commands[^1].Json.GetProperty("expectedVersion").GetInt64().ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task AWrittenExpectedVersionCannotReplaceTheOneAskedAbout()
+    {
+        await StartEngineAsync();
+        var ask = Ask();
+        var approve = Approve("approve-step");
+        approve.ExpectedVersion = new Input<string?>("2");
+        await PublishAsync(new Flowchart
+        {
+            Id = "root", Start = ask, Activities = { ask, approve },
+            Connections = { new Connection(new Endpoint(ask, "approve"), new Endpoint(approve)) }
+        });
+        var task = await RecordAskedAsync();
+
+        await AnswerAsync("maya", task.Id, "approve");
+
+        var run = await _replica.WaitForAsync(Tenants.A, WorkflowSubStatus.Faulted);
+        run.WorkflowState.Incidents.ShouldContain(i => i.Message.Contains("leave Expected version of this step empty"));
+        _providers.Commands.ShouldBeEmpty();
+        (await TaskAsync()).UsedAt.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task AnAnswerAboutAnUnknownVersionIsNotSent()
+    {
+        await StartEngineAsync();
+        await PublishAsync(Decided());
+        var task = await RecordAskedAsync(payload: new { reason = "holiday" });
+        (task.AskedOfRecord, task.RecordVersion).ShouldBe((true, null));
+
+        await ChangedAsync(2); // a version learned later is not what the person was asked about
+        await AnswerAsync("maya", task.Id, "approve");
+
+        var run = await _replica.WaitForAsync(Tenants.A, WorkflowSubStatus.Faulted);
+        run.WorkflowState.Incidents.ShouldContain(i => i.Message.Contains("had not said which version"));
+        _providers.Commands.ShouldBeEmpty();
+        (await TaskAsync()).UsedAt.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task AQuestionStoredBeforeTheVersionWasKeptIsCarriedOutAsBefore()
+    {
+        await StartEngineAsync();
+        await PublishAsync(Decided());
+        var task = await RecordAskedAsync();
+        // As the database upgrade leaves a question that was open.
+        await DatabaseAsync(db => db.Set<DecisionTaskRow>().ExecuteUpdateAsync(rows => rows
+            .SetProperty(t => t.AskedOfRecord, false).SetProperty(t => t.RecordVersion, (long?)null), Ct));
+
+        await ChangedAsync(2);
+        await AnswerAsync("maya", task.Id, "approve");
+        await SweepUntilFinishedAsync();
+
+        _providers.Commands.ShouldHaveSingleItem().Json.GetProperty("expectedVersion").GetInt64().ShouldBe(2);
+    }
+
+    /// <summary>Starts the run of a record and waits for its question.</summary>
+    private async Task<DecisionTaskRow> RecordAskedAsync(object? payload = null)
+    {
+        _providers.Submitted("o-1", Record, Definition, payload: payload);
+        await NoticeAsync("submitted", "o-1");
+        await _replica.WaitForAsync(Tenants.A, WorkflowSubStatus.Suspended);
+        return await TaskAsync();
+    }
+
+    /// <summary>The module tells of a new version, and the engine has taken it.</summary>
+    private async Task ChangedAsync(long version)
+    {
+        _providers.Changed("o-changed", Record, version);
+        await NoticeAsync("changed", "o-changed");
+        (await DatabaseAsync(db => db.Set<RecordRunRow>().AsNoTracking().SingleAsync(Ct))).RecordVersion.ShouldBe(version);
+    }
+
     [Fact]
     public async Task AnAnswerWithAnotherChoiceDecidesNothing()
     {

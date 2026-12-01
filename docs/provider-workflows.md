@@ -55,7 +55,27 @@ sends the same bytes under the same command id.
 
 * **Expected version.** The platform's contract has no member that tells the engine a record's version. The engine
   takes it from a whole number `version` in a confirmed event payload whose schema declares it, and then from each
-  command's answer. Otherwise the author writes *Expected version* in the step.
+  command's answer. Otherwise the author writes *Expected version* in the step, except in a step that carries out a
+  decision (next two points).
+* **A person's answer applies only to the version it was asked about.** When **Ask user** asks in a record's run, the
+  engine stores the record's version with the question. The command that carries the answer out expects that version,
+  also when the engine has since learned a newer one, so the module can refuse it. Two cases fault the run, with nothing
+  sent and the answer unused:
+  * the module had said no version when the question was asked: a start event whose payload schema declares `version`
+    avoids this;
+  * the step has *Expected version*: leave it empty.
+
+  So:
+  * A command that finds the record changed is refused by the module. As for any version conflict (see **Never
+    skipped**), the step keeps waiting and sends the same command again. **The engine does not ask again and alerts
+    nobody yet.**
+  * This also holds when the run itself changed the record: put such a step before the question, not between the
+    question and the command that carries out the answer.
+  * A person who opens an older question after a change sees the record as it is now, but the answer still counts for
+    the version at asking, and the module refuses it.
+  * **Upgrading:** questions that were already open are carried out as before, with the latest version known when the
+    command is built. Update all replicas together: an older one stores no version with a question, and sends the
+    latest one.
 * **A decision.** For an action with a decision permission the author names an **Ask user** step and one of its
   choices; both are written in the activity, not computed. At run time the engine takes the newest question that step
   asked in this run: it must be answered with that choice, and its answer is used for one command only. The command

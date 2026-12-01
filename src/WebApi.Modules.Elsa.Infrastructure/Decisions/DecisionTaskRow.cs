@@ -37,6 +37,19 @@ public sealed class DecisionTaskRow : ITenantOwned
 
     public int? ApproversActionVersion { get; set; }
 
+    /// <summary>
+    /// The question was asked in a run that a module's record started, since the engine keeps the version asked about:
+    /// the command that carries its answer out acts on <see cref="RecordVersion"/> and no other. False for every other
+    /// question, and for one stored before the version was kept. It never changes.
+    /// </summary>
+    public bool AskedOfRecord { get; set; }
+
+    /// <summary>
+    /// The record's version as the engine knew it when the question was asked (<see cref="AskedOfRecord"/>); null when
+    /// the module had said none. It never changes.
+    /// </summary>
+    public long? RecordVersion { get; set; }
+
     public DateTimeOffset? DueAt { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
 
@@ -129,7 +142,13 @@ public sealed record NewDecisionTask(
 
     /// <summary>For a record's approvers; <see cref="Assignee"/> is then empty.</summary>
     public AskedApprovers? Approvers { get; init; }
+
+    /// <summary>For a question in a run that a module's record started: the record as it was asked about.</summary>
+    public AskedRecord? Record { get; init; }
 }
+
+/// <summary>The record's version when it was asked about; null when its module had said none.</summary>
+public sealed record AskedRecord(long? Version);
 
 /// <summary>The declared action whose approvers are asked, and the module's rule for them as JSON.</summary>
 public sealed record AskedApprovers(string ActionKey, int ActionVersion, string Permission, string Rule);
