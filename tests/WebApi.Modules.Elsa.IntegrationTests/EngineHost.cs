@@ -51,7 +51,11 @@ public sealed class PostgresServer : IAsyncLifetime
         await connection.OpenAsync(ct);
         await using var create = new NpgsqlCommand($"CREATE DATABASE {name}", connection);
         await create.ExecuteNonQueryAsync(ct);
-        return new NpgsqlConnectionStringBuilder(_container.GetConnectionString()) { Database = name }.ConnectionString;
+        // A finished test's pools must give their connections back, or the later tests find the server full.
+        return new NpgsqlConnectionStringBuilder(_container.GetConnectionString())
+        {
+            Database = name, ConnectionIdleLifetime = 15, ConnectionPruningInterval = 5
+        }.ConnectionString;
     }
 
     public ValueTask DisposeAsync() => _container.DisposeAsync();
