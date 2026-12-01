@@ -14,6 +14,7 @@ using soft.square.net.WebApi.Contracts.Decisions;
 using soft.square.net.WebApi.Contracts.Workflows;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Decisions;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Newsroom.Platform;
+using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Problems;
 
 namespace soft.square.net.WebApi.Modules.Elsa.Infrastructure.Providers;
 
@@ -70,13 +71,14 @@ public sealed class ProviderAction : ProviderActivity
         var resolution = await ProviderAsync(context, run);
         if (resolution.Provider is not { } provider)
         {
-            Wait(context, resolution.Problem!, retry);
+            await WaitAsync(context, resolution.Problem!, retry, ProblemReasons.ModuleUnavailable);
             return;
         }
 
         if (provider.Provider.Workflows.Action(key, Version) is not { } action)
         {
-            Wait(context, $"Module '{module}' no longer declares action '{key}' version {Version}.", retry);
+            await WaitAsync(context, $"Module '{module}' no longer declares action '{key}' version {Version}.", retry,
+                ProblemReasons.ModuleUnavailable);
             return;
         }
 
@@ -104,7 +106,8 @@ public sealed class ProviderAction : ProviderActivity
         }
         catch (PlatformUnavailableException exception)
         {
-            Wait(context, $"Module '{module}' did not answer: {exception.Message}", retry);
+            await WaitAsync(context, $"Module '{module}' did not answer: {exception.Message}", retry,
+                ProblemReasons.ModuleNoAnswer);
             return;
         }
 
@@ -117,14 +120,17 @@ public sealed class ProviderAction : ProviderActivity
                 (answer.Status == HttpStatusCode.Conflict && answer.Code == WorkflowRefusal.CommandIdReused))
                 throw new InvalidOperationException(
                     $"Module '{module}' refused action '{key}' ({answer.Described}){answer.Because}");
-            Wait(context, $"Module '{module}' answered {answer.Described} to action '{key}'{answer.Because}",
-                retry);
+            await WaitAsync(context, $"Module '{module}' answered {answer.Described} to action '{key}'{answer.Because}",
+                retry, answer.Status == HttpStatusCode.Conflict
+                    ? ProblemReasons.RecordConflict
+                    : ProblemReasons.ModuleRefused);
             return;
         }
 
         if (Read(answer.Body) is not { } response || action.Outcomes.All(o => o.Key != response.Outcome))
         {
-            Wait(context, $"Module '{module}' answered action '{key}' with something it did not declare.", retry);
+            await WaitAsync(context, $"Module '{module}' answered action '{key}' with something it did not declare.",
+                retry, ProblemReasons.ModuleAnswerUnknown);
             return;
         }
 

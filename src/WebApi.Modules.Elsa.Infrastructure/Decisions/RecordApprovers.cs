@@ -70,6 +70,15 @@ internal static class RecordApproverRules
         return $"{told.Count} approver(s) are told first.";
     }
 
+    /// <summary>Whether nobody may approve now: there is nobody to tell.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static async Task<bool> NobodyAsync(string rule, IGrantStore grants, DateTimeOffset now, CancellationToken ct)
+    {
+        var read = Read(rule);
+        var holders = await grants.ListHoldersAsync(read.Permission, read.AllScopes(), ct);
+        return ApproverAccess.Alerted(read, holders, now).Count == 0;
+    }
+
     private static ApproverRule Read(string rule) =>
         JsonSerializer.Deserialize<ApproverRule>(rule, JsonSerializerOptions.Web)
         ?? throw new InvalidOperationException("A task for a record's approvers has no rule.");

@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -19,6 +20,7 @@ using soft.square.net.WebApi.Contracts.Runs;
 using soft.square.net.WebApi.Contracts.Workflows;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Newsroom.Platform;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Press;
+using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Problems;
 
 namespace soft.square.net.WebApi.Modules.Elsa.Infrastructure.Providers;
 
@@ -36,7 +38,7 @@ internal sealed partial class RecordRuns(
     ProviderDirectory directory, ProviderHttp http, IProviderBoard board, ITenantAccessor tenant,
     IWorkflowDefinitionService definitions, IWorkflowDefinitionStore definitionStore, IWorkflowInstanceStore instances,
     IWorkflowRuntime runtime, IWorkflowResumer resumer, IStimulusHasher hasher, ElsaPressDefinitions checks,
-    IDistributedLockProvider locks, ILogger<RecordRuns> logger)
+    IDistributedLockProvider locks, IProblemBoard problems, ILogger<RecordRuns> logger)
 {
     public const string RunPrefix = "wr";
 
@@ -65,6 +67,31 @@ internal sealed partial class RecordRuns(
             return;
         }
 
+        // From here on a failure is delivered again. One that keeps a workflow from starting is a problem when it lasts.
+        try
+        {
+            await ProcessAsync(envelope, module, record, notice, ct);
+        }
+        catch (StartFailedException exception)
+        {
+            await NoteStartAsync(module, record, notice, exception.Reason, exception.Definition, ct);
+            exception.Cause.Throw();
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            // Not known to be a start: only a record that has no run yet can be waiting for one.
+            if ((await RunsOfAsync(record, ct)).Count == 0)
+                await NoteStartAsync(module, record, notice, ProblemReasons.StartModule, null, ct);
+            throw;
+        }
+
+        await NoteAsync(record, (store, token) =>
+            store.CloseAsync(ProblemStore.StartKey(record.ToString(), notice.Occurrence), token), ct);
+    }
+
+    private async Task ProcessAsync(IntegrationEnvelope envelope, string module, RunRecordRef record,
+        WorkflowSignal notice, CancellationToken ct)
+    {
         await directory.RefreshAsync(ct);
         if (Resolve(module) is not { } found)
         {
@@ -101,11 +128,65 @@ internal sealed partial class RecordRuns(
         }
 
         if (declared.Kind == WorkflowEventKinds.Start)
-            await StartAsync(envelope, provider, declared, route, record, notice, ct);
+            await StartNotedAsync(envelope, provider, declared, route, record, notice, ct);
         else if (declared.Kind == WorkflowEventKinds.Signal)
             await SignalAsync(envelope, provider, declared, route, record, notice, ct);
         else
             Drop(envelope, $"event '{declared.Key}' is neither a start nor a signal");
+    }
+
+    /// <summary>A start that failed, and why as far as it got.</summary>
+    private sealed class StartFailedException(Exception cause, string reason, string? definition) : Exception
+    {
+        public ExceptionDispatchInfo Cause { get; } = ExceptionDispatchInfo.Capture(cause);
+        public string Reason { get; } = reason;
+        public string? Definition { get; } = definition;
+    }
+
+    /// <summary>How far a start got, for the reason of its failure.</summary>
+    private sealed class StartProgress
+    {
+        public string Reason { get; set; } = ProblemReasons.StartModule;
+        public string? Definition { get; set; }
+    }
+
+    private async Task StartNotedAsync(IntegrationEnvelope envelope, UsableProvider provider,
+        WorkflowEventDefinition declared, string route, RunRecordRef record, WorkflowSignal notice, CancellationToken ct)
+    {
+        var progress = new StartProgress();
+        try
+        {
+            await StartAsync(envelope, provider, declared, route, record, notice, progress, ct);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            throw new StartFailedException(exception, progress.Reason, progress.Definition);
+        }
+    }
+
+    private Task<IReadOnlyList<RecordRunRow>> RunsOfAsync(RunRecordRef record, CancellationToken ct) =>
+        board.InStoreAsync(tenant.TenantId!,
+            (store, token) => store.RunsOfRecordAsync(record.Module, record.Type, record.Id, token), ct);
+
+    private Task NoteStartAsync(string module, RunRecordRef record, WorkflowSignal notice, string reason,
+        string? definition, CancellationToken ct) =>
+        NoteAsync(record, (store, token) => store.ObserveAsync(
+            new ProblemSeen(ProblemStore.StartKey(record.ToString(), notice.Occurrence), ProblemKinds.Start, reason,
+                module, record.ToString()) { DefinitionId = definition, Occurrence = notice.Occurrence },
+            atOnce: false, token), ct);
+
+    /// <summary>Never changes what becomes of the notice.</summary>
+    private async Task NoteAsync(RunRecordRef record, Func<ProblemStore, CancellationToken, Task> note,
+        CancellationToken ct)
+    {
+        try
+        {
+            await problems.InStoreAsync(tenant.TenantId!, note, ct);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            logger.LogWarning(exception, "A start problem of {Record} could not be noted.", record.ToString());
+        }
     }
 
     /// <summary>The module in the domain it is listed and active for; null when it is in none.</summary>
@@ -118,7 +199,7 @@ internal sealed partial class RecordRuns(
         $"module '{module}' is listed but is not an active workflow provider of the domain it is listed for";
 
     private async Task StartAsync(IntegrationEnvelope envelope, UsableProvider provider, WorkflowEventDefinition declared,
-        string route, RunRecordRef record, WorkflowSignal notice, CancellationToken ct)
+        string route, RunRecordRef record, WorkflowSignal notice, StartProgress progress, CancellationToken ct)
     {
         var offered = RunPrefix + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
         var answer = await ConfirmAsync(envelope, provider, route,
@@ -152,12 +233,15 @@ internal sealed partial class RecordRuns(
         }
 
         var definitionId = bound?.DefinitionId ?? answer.Definition!;
+        progress.Definition = definitionId;
+        progress.Reason = ProblemReasons.StartNoWorkflow;
         var published = await definitionStore.FindAsync(new WorkflowDefinitionFilter
         {
             DefinitionId = definitionId,
             VersionOptions = bound is null ? VersionOptions.Published : VersionOptions.SpecificVersion(bound.DefinitionVersion)
         }, ct) ?? throw new PlatformUnavailableException(
             $"Module '{provider.Module}' wants workflow '{definitionId}', which this tenant has no published version of.");
+        progress.Reason = ProblemReasons.StartFailed;
         if (WorkflowDomains.DomainOf(published) != provider.Domain)
         {
             Drop(envelope, $"workflow '{definitionId}' is not of domain '{provider.Domain}'");

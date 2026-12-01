@@ -32,6 +32,7 @@ internal static class DecisionHost
         host.AddScoped<DecisionStore>();
         host.AddScoped<RunBindingStore>();
         host.AddScoped<ProviderStore>();
+        host.AddScoped<soft.square.net.WebApi.Modules.Elsa.Infrastructure.Problems.ProblemStore>();
         return host;
     }
 }

@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk.Razor">
+  <Sdk Name="soft.square.net.ModularBlazor.Module.Sdk" />
+
+  <!--
+    The Blazor client module of the Elsa module, loaded by ModularBlazor.BlzWebClient: the workflow problems page and
+    who is alerted of them, over the module's own routes (/api/elsa/problems). Shipped as soft.square.net.Module.Elsa.dll
+    alone. It needs a platform from 1.0.0-preview.15 (the user field). The host provides ModularBlazor.Abstractions
+    (the Module SDK, with MudTail's components), Microsoft.Extensions.Http and the localization abstractions.
+  -->
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Http" Version="10.0.*" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.Extensions.Localization.Abstractions" Version="10.0.*" PrivateAssets="all" />
+  </ItemGroup>
+
+  <!-- Translations: i18n/{culture}.json as the resources "i18n/{culture}.json". Keys are the English texts. -->
+  <ItemGroup>
+    <Content Remove="i18n/**" />
+    <None Remove="i18n/**" />
+    <EmbeddedResource Include="i18n/*.json" LogicalName="i18n/%(Filename)%(Extension)" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,194 @@
+@page "/workflow-problems"
+@page "/workflow-problems/{Item}"
+@inject IHttpClientFactory Clients
+@inject IStringLocalizerFactory Texts
+
+@*
+  Stuck and failed workflows of records (GET /api/elsa/problems), and, for whoever manages workflows, who is alerted
+  (GET/PUT /api/elsa/problem-contacts). "My work" opens an item as workflow-problems/{problemId}~{userId}.
+*@
+
+<PageHeader Title="@L["Workflow problems"]" />
+
+<div class="mud-container">
+  @if (_error is not null)
+  {
+    <p class="mud-typography mud-typography-body2 mud-user-picker__error" role="alert" dir="auto">@_error</p>
+  }
+
+  @if (_nothing)
+  {
+    <p class="mud-typography mud-typography-body1">@L["There are no workflow problems for you to see."]</p>
+  }
+  else if (_list is null)
+  {
+    <p class="mud-typography mud-typography-body2" role="status">@L["Loading…"]</p>
+  }
+  else
+  {
+    @if (!_list.ContactsNamed)
+    {
+      <p class="mud-typography mud-typography-body1" role="alert"><strong>@L["No contacts are named, so nobody is alerted of these problems."]</strong></p>
+    }
+
+    @if (_one is not null)
+    {
+      <h2 class="mud-typography mud-typography-h6">@L["This problem"]</h2>
+      @Card(_one)
+      <p><a class="mud-link" href="workflow-problems">@L["Show all problems"]</a></p>
+    }
+    else
+    {
+      <p>
+        <button type="button" class="mud-button-root mud-button-outlined mud-button-primary mud-button-small" disabled="@_busy" @onclick="LoadAsync">@L["Refresh"]</button>
+      </p>
+      @if (_list.Items.Count == 0)
+      {
+        <p class="mud-typography mud-typography-body1">@L["No open problems."]</p>
+      }
+      @foreach (var problem in _list.Items)
+      {
+        @Card(problem)
+      }
+    }
+
+    @if (_list.CanNameContacts && _one is null)
+    {
+      <section class="mud-paper mud-elevation-1" style="padding: 1rem; margin-block-start: 1.5rem;">
+        <h2 class="mud-typography mud-typography-h6">@L["Who is alerted"]</h2>
+        <p class="mud-typography mud-typography-body2">@L["These people get an item in My work for each problem. They see that a workflow exists, the record's reference and why it is stuck. They get no right to open or change the record or the workflow run."]</p>
+        <UserField Label="@L["Contacts"]" Multiple Values="_contacts" ValuesChanged="ContactsChanged" />
+        <p>
+          <button type="button" class="mud-button-root mud-button-filled mud-button-primary" disabled="@(_busy || !_contactsDirty)" @onclick="SaveContactsAsync">@L["Save"]</button>
+          @if (_saved)
+          {
+            <span class="mud-typography mud-typography-body2" role="status">@L["Saved."]</span>
+          }
+        </p>
+      </section>
+    }
+  }
+</div>
+
+@code {
+  /// <summary>A "My work" item's id: the problem's id, then "~" and the person's.</summary>
+  [Parameter] public string? Item { get; set; }
+
+  private IStringLocalizer? _l;
+  private IStringLocalizer L => _l ??= Texts.Create(typeof(ProblemTexts));
+
+  private ProblemList? _list;
+  private Problem? _one;
+  private IReadOnlyList<string> _contacts = [];
+  private bool _contactsDirty;
+  private bool _saved;
+  private bool _busy;
+  private bool _nothing;
+  private string? _error;
+
+  private HttpClient Api => Clients.CreateClient(HttpClientNames.WebApi);
+
+  protected override Task OnParametersSetAsync() => LoadAsync();
+
+  private Task LoadAsync() => RunAsync(async () =>
+  {
+    _one = null;
+    using var response = await Api.GetAsync("api/elsa/problems");
+    if (response.StatusCode == HttpStatusCode.NotFound)
+    {
+      _nothing = true;
+      return;
+    }
+
+    response.EnsureSuccessStatusCode();
+    _nothing = false;
+    _list = await response.Content.ReadFromJsonAsync<ProblemList>();
+    if (Item is { Length: > 0 })
+    {
+      var id = Item.Split('~')[0];
+      using var one = await Api.GetAsync($"api/elsa/problems/{Uri.EscapeDataString(id)}");
+      if (one.IsSuccessStatusCode) _one = await one.Content.ReadFromJsonAsync<Problem>();
+    }
+
+    if (_list is { CanNameContacts: true } && !_contactsDirty)
+      _contacts = (await Api.GetFromJsonAsync<ProblemContacts>("api/elsa/problem-contacts"))?.UserIds ?? [];
+  });
+
+  private Task HandleAsync(Problem problem) => RunAsync(async () =>
+  {
+    using var response = await Api.PostAsync($"api/elsa/problems/{problem.Id}/handled", null);
+    response.EnsureSuccessStatusCode();
+  }, reload: true);
+
+  private void ContactsChanged(IReadOnlyList<string> ids)
+  {
+    _contacts = ids;
+    _contactsDirty = true;
+    _saved = false;
+  }
+
+  private Task SaveContactsAsync() => RunAsync(async () =>
+  {
+    using var response = await Api.PutAsJsonAsync("api/elsa/problem-contacts", new ProblemContacts(_contacts));
+    if (!response.IsSuccessStatusCode)
+    {
+      _error = response.StatusCode == HttpStatusCode.BadRequest
+        ? L["Choose active members only, at most 20."]
+        : L["The contacts could not be saved."];
+      return;
+    }
+
+    _contactsDirty = false;
+    _saved = true;
+  }, reload: true);
+
+  private async Task RunAsync(Func<Task> work, bool reload = false)
+  {
+    _busy = true;
+    _error = null;
+    try
+    {
+      await work();
+    }
+    catch (HttpRequestException)
+    {
+      _error = L["The server could not be reached. Try again."];
+    }
+    finally
+    {
+      _busy = false;
+    }
+
+    // A failed change keeps its message.
+    if (reload && _error is null) await LoadAsync();
+    StateHasChanged();
+  }
+
+  private RenderFragment Card(Problem problem) => @<article class="mud-paper mud-elevation-1" style="padding: 1rem; margin-block-end: 0.75rem;" @key="problem.Id">
+    <h3 class="mud-typography mud-typography-subtitle1"><bdi dir="ltr">@problem.Record</bdi></h3>
+    <p class="mud-typography mud-typography-body1">@L[ProblemTexts.Why(problem.Reason)]</p>
+    <p class="mud-typography mud-typography-body2">
+      @if (problem.ClosedAt is { } over)
+      {
+        <strong>@L["This problem is over ({0}).", over.ToLocalTime().ToString("g", CultureInfo.CurrentCulture)]</strong>
+      }
+      else
+      {
+        @L[ProblemTexts.WhatNext(problem.Kind)]
+      }
+    </p>
+    <p class="mud-typography mud-typography-caption">
+      @L["Module"]: <bdi>@problem.Module</bdi> ·
+      @L["Workflow"]: <bdi>@(problem.Workflow ?? L["not known"])</bdi> ·
+      @L["Since"]: @problem.Since.ToLocalTime().ToString("g", CultureInfo.CurrentCulture)
+      @if (problem.RunId is { } run)
+      {
+        <text> · @L["Run"]: <bdi dir="ltr">@run</bdi></text>
+      }
+    </p>
+    @if (problem.CanMarkHandled)
+    {
+      <button type="button" class="mud-button-root mud-button-outlined mud-button-primary mud-button-small" disabled="@_busy" @onclick="() => HandleAsync(problem)">@L["Mark as handled"]</button>
+    }
+  </article>;
+}
