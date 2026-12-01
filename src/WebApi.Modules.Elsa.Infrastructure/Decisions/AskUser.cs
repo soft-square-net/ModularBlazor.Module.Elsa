@@ -10,6 +10,7 @@ using Elsa.Workflows.UIHints;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using soft.square.net.WebApi.Contracts.Decisions;
+using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Problems;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Providers;
 
 namespace soft.square.net.WebApi.Modules.Elsa.Infrastructure.Decisions;
@@ -177,6 +178,7 @@ public class AskUser : Activity
                 context.CancellationToken);
         }
 
+        await ProviderWait.OverAsync(context);
         context.ClearBookmarks(); // a wait for the module is over
 
         // The visit ran before and was answered: go straight on.
@@ -258,9 +260,9 @@ public class AskUser : Activity
             }
         }
 
-        ProviderWait.Wait(context, problem,
+        await ProviderWait.WaitAsync(context, problem,
             context.GetRequiredService<IConfiguration>().GetValue(ProviderActivity.RetrySetting, TimeSpan.FromSeconds(30)),
-            AskAsync);
+            AskAsync, ProblemReasons.ApproversUnknown);
         return null;
     }
 

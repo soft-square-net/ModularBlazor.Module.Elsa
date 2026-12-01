@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore.Design;
 using soft.square.net.WebApi.Contracts.Tenancy;
 using soft.square.net.WebApi.Data;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Decisions;
+using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Problems;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Providers;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Runs;
 
@@ -96,6 +97,42 @@ public sealed class WorkflowEventsDbContext(DbContextOptions<WorkflowEventsDbCon
             command.Property(c => c.Module).HasMaxLength(64).IsRequired();
             command.Property(c => c.ActionKey).HasMaxLength(64).IsRequired();
             command.Property(c => c.Envelope).IsRequired();
+        });
+        modelBuilder.Entity<WorkflowProblemRow>(problem =>
+        {
+            problem.ToTable("workflow_problems");
+            problem.HasKey(p => p.Id);
+            problem.Property(p => p.Id).HasMaxLength(32).ValueGeneratedNever();
+            problem.Property(p => p.Key).HasMaxLength(400).IsRequired();
+            problem.Property(p => p.Kind).HasMaxLength(16).IsRequired();
+            problem.Property(p => p.Reason).HasMaxLength(40).IsRequired();
+            problem.Property(p => p.Module).HasMaxLength(64).IsRequired();
+            problem.Property(p => p.Record).HasMaxLength(300).IsRequired();
+            problem.Property(p => p.DefinitionId).HasMaxLength(128);
+            problem.Property(p => p.InstanceId).HasMaxLength(128);
+            problem.Property(p => p.Occurrence).HasMaxLength(200);
+            problem.Property(p => p.HandledBy).HasMaxLength(128);
+            problem.Property(p => p.Version).IsConcurrencyToken();
+            // One open problem for a thing, however many replicas see it. (This module's migrations are PostgreSQL's.)
+            problem.HasIndex(p => new { p.TenantId, p.Key }).IsUnique().HasFilter("\"ClosedAt\" IS NULL");
+            problem.HasIndex(p => p.InstanceId);
+        });
+        modelBuilder.Entity<ProblemContactRow>(contact =>
+        {
+            contact.ToTable("workflow_problem_contacts");
+            contact.HasKey(c => new { c.TenantId, c.UserId });
+            contact.Property(c => c.TenantId).HasMaxLength(128);
+            contact.Property(c => c.UserId).HasMaxLength(128);
+            contact.Property(c => c.AddedBy).HasMaxLength(128).IsRequired();
+        });
+        modelBuilder.Entity<ProblemAlertRow>(alert =>
+        {
+            alert.ToTable("workflow_problem_alerts");
+            alert.HasKey(a => new { a.ProblemId, a.UserId });
+            alert.Property(a => a.ProblemId).HasMaxLength(32);
+            alert.Property(a => a.UserId).HasMaxLength(128);
+            alert.Property(a => a.State).HasConversion<string>().HasMaxLength(16);
+            alert.Property(a => a.Sequence).IsConcurrencyToken();
         });
         modelBuilder.Entity<ProviderDeclarationRow>(declaration =>
         {

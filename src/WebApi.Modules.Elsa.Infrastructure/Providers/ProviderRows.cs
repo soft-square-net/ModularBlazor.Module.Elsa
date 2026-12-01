@@ -34,6 +34,11 @@ public sealed class RecordRunRow : ITenantOwned
 
     public DateTimeOffset CreatedAt { get; set; }
 
+    /// <summary>
+    /// When the problem sweep found the run over (or gone), after which it is not looked at again. Empty while it runs.
+    /// </summary>
+    public DateTimeOffset? OverAt { get; set; }
+
     public string Record => $"{Module}:{RecordType}:{RecordId}";
 }
 

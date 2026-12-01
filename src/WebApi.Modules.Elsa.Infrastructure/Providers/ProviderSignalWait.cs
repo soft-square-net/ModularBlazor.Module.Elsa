@@ -5,6 +5,7 @@ using Elsa.Workflows;
 using Elsa.Workflows.Attributes;
 using Elsa.Workflows.Models;
 using Microsoft.Extensions.DependencyInjection;
+using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Problems;
 
 namespace soft.square.net.WebApi.Modules.Elsa.Infrastructure.Providers;
 
@@ -66,7 +67,8 @@ public sealed class ProviderSignalWait : ProviderActivity
             ?? (resolution.Provider!.Provider.Workflows.Event(key, version) is null
                 ? $"Module '{module}' no longer declares signal '{key}' version {version}."
                 : null);
-        Wait(context, problem ?? $"Waiting for '{key}' from module '{module}'.",
-            Setting(context, RecheckSetting, TimeSpan.FromMinutes(5)), expected: problem is null);
+        await WaitAsync(context, problem ?? $"Waiting for '{key}' from module '{module}'.",
+            Setting(context, RecheckSetting, TimeSpan.FromMinutes(5)),
+            problem is null ? null : ProblemReasons.ModuleUnavailable);
     }
 }

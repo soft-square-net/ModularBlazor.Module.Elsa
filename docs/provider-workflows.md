@@ -67,8 +67,8 @@ sends the same bytes under the same command id.
 
   So:
   * A command that finds the record changed is refused by the module. As for any version conflict (see **Never
-    skipped**), the step keeps waiting and sends the same command again. **The engine does not ask again and alerts
-    nobody yet.**
+    skipped**), the step keeps waiting and sends the same command again. **The engine does not ask again.** A wait that
+    lasts becomes a [workflow problem](#workflow-problems).
   * This also holds when the run itself changed the record: put such a step before the question, not between the
     question and the command that carries out the answer.
   * A person who opens an older question after a change sees the record as it is now, but the answer still counts for
@@ -191,6 +191,46 @@ of the workflows that ship with the engine: `{ "definitionId", "version", "name"
 * **A released version never changes.** Other content under a version the tenant has is refused and logged; add a
   higher version. An id that the tenant already uses for something else is left alone.
 
+## Workflow problems
+
+Stuck or failed work of a record is stored, and the tenant's **workflow problem contacts** are alerted. This covers the
+runs that a module's record started. The newsroom's own runs are not watched.
+
+| What happens | Becomes a problem | It closes |
+|---|---|---|
+| A step fails for good (the module refused for good, or any other failure of the run) | At once | When someone marks it handled |
+| Nobody may approve a question for a record's approvers | At once (the next sweep) | By itself: someone may approve, or the question is closed |
+| A step waits for a reason that is not normal: the module cannot be used, does not answer, refuses (a conflict included), answers something it did not declare, or cannot say who approves | After 15 minutes | By itself: the step goes on or waits normally, or the run ends |
+| A start notice cannot be acted on (no published workflow, the module cannot be asked) | After 15 minutes | By itself when the notice works; or when someone marks it handled |
+| A person has not answered, a timer runs, an event has not happened yet | Never | |
+
+* **What is shown:** the module, the record's reference, the workflow's name, a reason in English or Arabic, and since
+  when. The engine stores a reason code only: **nothing a module answered is kept or shown**, and no title or content of
+  the record. The run's journal, with the full reason, stays with those who can see the run today.
+* **Who sees it** (`GET /api/elsa/problems`; everyone else gets `404`):
+  * whoever holds `workflow.run` for the **whole tenant**. They see the run's id too, and they name the contacts;
+  * the **contacts**, at most 20, active members of the tenant. They see the list above, without the run's id, and get
+    **no right** to open or change the record or the run.
+* **Alerts** are items in **My work**, one for each contact and problem (`elsa:workflow-problem:{problem}~{user}`). No
+  email is sent. An item closes with its problem. A person who stops being a contact loses their items; a new contact
+  gets one for each open problem. While nobody is named, problems are still listed, and the page says that nobody is
+  alerted.
+* **Mark as handled** only closes the problem. It does not restart, cancel or change a run. It is offered for a failed
+  step and for a start; the other problems close by themselves. A run's failure is not raised a second time.
+* **A start notice** that failed five times is in the host's dead-letter list long before 15 minutes pass. After the
+  cause is fixed, a platform operator delivers it again (`POST /api/admin/integration/dead-letters/elsa/replay`, which
+  delivers all of the module's). A notice that failed before the module confirmed it is not proven: its problem names
+  the record the notice named. A notice that the engine **drops** (for example, a workflow of another domain) is only
+  logged, as before.
+* **Settings:** `Elsa:Problems:After` (15 minutes) and `Elsa:Problems:SweepInterval` (30 seconds).
+  A changed setting of the `elsa` module takes effect only after the hosts that run it are restarted.
+* **The page** is the client module `soft.square.net.Module.Elsa.dll` (route `workflow-problems`): upload it on Client
+  Modules. Its menu entry is shown to holders of `workflow.run`; contacts open it from My work. It and naming contacts
+  need **platform 1.0.0-preview.15** or later.
+* **Upgrading:** the migration `WorkflowProblems` adds three tables and one column. The first sweep looks at every
+  record run stored so far, so **runs that failed before the upgrade are listed** (and alerted, once contacts are
+  named). Update all replicas together: a step waiting in an older one notes no problem.
+
 ## Data
 
 Table | What it holds
@@ -199,6 +239,9 @@ Table | What it holds
 `workflow_signals` | Signals confirmed for a run, and which step took each.
 `workflow_commands` | Each command as it is sent.
 `workflow_provider_declarations` | Declarations seen, so that workflows still load when a provider is gone.
+`workflow_problems` | Problems, watched and raised, open and closed.
+`workflow_problem_contacts` | Who is alerted.
+`workflow_problem_alerts` | Each contact's My work item of each problem.
 
 They are in the tenant's database (schema `elsa_events`); the migration is `ProviderRecordRuns`. Newsroom runs stay in
 `workflow_runs`. The migration `RecordApprovers` adds to `decision_tasks` the module's rule and the asked action.

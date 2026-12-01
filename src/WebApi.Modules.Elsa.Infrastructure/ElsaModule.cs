@@ -14,6 +14,7 @@ using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Newsroom.Events;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Newsroom.Run;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Newsroom.Runtime;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Press;
+using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Problems;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Providers;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Runs;
 
@@ -41,6 +42,18 @@ public sealed class ElsaModule : IRuntimeModule, IModulePipeline
                     [DecisionTasks.OpenState] = new Dictionary<string, string> { ["en"] = "Waiting for an answer", ["ar"] = "بانتظار الإجابة" },
                     [DecisionTasks.AnsweredState] = new Dictionary<string, string> { ["en"] = "Answered", ["ar"] = "أُجيب" },
                     [DecisionTasks.CancelledState] = new Dictionary<string, string> { ["en"] = "Withdrawn", ["ar"] = "مسحوب" }
+                }
+            },
+            // A workflow problem, as the tenant's named contacts get it.
+            new(ProblemStore.WorkItemType)
+            {
+                PagePattern = "workflow-problems/{id}",
+                ClosedStates = [ProblemStore.ClosedItem],
+                Titles = new Dictionary<string, string> { ["en"] = "Workflow problem", ["ar"] = "مشكلة في سير العمل" },
+                StateTitles = new Dictionary<string, IReadOnlyDictionary<string, string>>
+                {
+                    [ProblemStore.OpenItem] = new Dictionary<string, string> { ["en"] = "Open", ["ar"] = "مفتوحة" },
+                    [ProblemStore.ClosedItem] = new Dictionary<string, string> { ["en"] = "Over", ["ar"] = "انتهت" }
                 }
             }
         ],
@@ -73,6 +86,10 @@ public sealed class ElsaModule : IRuntimeModule, IModulePipeline
             ["Elsa:Decisions:SweepInterval"] = "00:00:30", // answers not yet heard, and questions nobody waits for
             ["Elsa:Decisions:RetryAfter"] = "00:00:10",
             ["Elsa:Decisions:Grace"] = "00:05:00",
+            // A step or a start stuck this long is a workflow problem; the sweep also finds failed runs and approvals
+            // nobody may give.
+            [ProblemSweep.AfterSetting] = "00:15:00",
+            [ProblemSweeperService.IntervalSetting] = "00:00:30",
             // The modules asked whether a caller may see a record's run (GET /api/elsa/runs/{id}/timeline).
             ["Elsa:Timeline:RecordModules"] = "content"
         },
@@ -105,6 +122,8 @@ public sealed class ElsaModule : IRuntimeModule, IModulePipeline
         }
         services.AddHostedService<TimerSweeperService>();
         services.AddHostedService<DecisionSweeperService>();
+        services.AddHostedService<ProblemSweeperService>();
+        services.AddScoped<ProblemStore>();
         services.TryAddSingleton(TimeProvider.System);
         services.AddScoped<DecisionStore>();
         services.AddScoped<DecisionService>();

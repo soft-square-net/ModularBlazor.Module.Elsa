@@ -7,7 +7,6 @@ using Elsa.Workflows;
 using Elsa.Workflows.Models;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
 
 namespace soft.square.net.WebApi.Modules.Elsa.Infrastructure.Providers;
 
@@ -100,8 +99,9 @@ public abstract class ProviderActivity : Activity
     /// <summary>
     /// Waits, saying why, and tries again later. The journal gets a line when the reason changes, not at every try.
     /// </summary>
-    private protected void Wait(ActivityExecutionContext context, string reason, TimeSpan after, bool expected = false) =>
-        ProviderWait.Wait(context, reason, after, RetryAsync, expected);
+    /// <param name="problem">See <see cref="ProviderWait.WaitAsync"/>.</param>
+    private protected ValueTask WaitAsync(ActivityExecutionContext context, string reason, TimeSpan after,
+        string? problem) => ProviderWait.WaitAsync(context, reason, after, RetryAsync, problem);
 
     private protected ValueTask RetryAsync(ActivityExecutionContext context) => AdvanceAsync(context);
 
@@ -110,6 +110,7 @@ public abstract class ProviderActivity : Activity
 
     private protected static async ValueTask CompleteAsync(ActivityExecutionContext context, string outcome)
     {
+        await ProviderWait.OverAsync(context);
         context.ClearBookmarks();
         // The flowchart counts visits by that mark, but Elsa forgets an activity's input once it has waited.
         if (context.GetProperty<bool>(BackwardProperty)) context.ActivityInput[BackwardInput] = true;

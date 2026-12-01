@@ -20,6 +20,7 @@ internal static class ProviderServices
         services.AddSingleton<ProviderDirectory>();
         services.AddSingleton<ProviderSyncState>();
         services.TryAddSingleton<IProviderBoard>(_ => new HostProviderBoard(module));
+        services.TryAddSingleton<Problems.IProblemBoard>(_ => new Problems.HostProblemBoard(module));
         services.AddScoped<IActivityProvider, ProviderActivityProvider>();
         services.AddScoped<RecordRuns>();
         services.AddScoped<RecordApproversClient>();

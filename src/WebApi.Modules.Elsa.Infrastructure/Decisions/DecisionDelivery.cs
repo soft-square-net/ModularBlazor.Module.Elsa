@@ -13,6 +13,7 @@ using Microsoft.Extensions.Logging;
 using soft.square.net.WebApi.Contracts.Decisions;
 using soft.square.net.WebApi.Contracts.Tenancy;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Newsroom.Run;
+using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Providers;
 
 namespace soft.square.net.WebApi.Modules.Elsa.Infrastructure.Decisions;
 
@@ -52,6 +53,7 @@ internal sealed class CancelAskedTasks(IDecisionBoard board) : INotificationHand
     public async Task HandleAsync(ActivityCancelled notification, CancellationToken cancellationToken)
     {
         var context = notification.ActivityExecutionContext;
+        await ProviderWait.OverAsync(context); // a cancelled step is stuck no longer
         if (context.Activity is AskUser)
             await board.CancelAsync(AskUser.TenantOf(context), AskUser.TaskIdOf(context), cancellationToken);
         else if (context.Activity is RunDecisionActivity)
