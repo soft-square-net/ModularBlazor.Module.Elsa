@@ -117,6 +117,14 @@ internal sealed class DecisionService(
             var authorization = RunAuthorization.Read(stored);
             var missing = DecisionKinds.Check(authorization.Kind, choice, answered, clock.GetUtcNow());
             if (missing.Count > 0) return DecisionResult.Invalid(missing);
+            // Publishing despite the publish checks is for whoever holds the override: anyone else who may answer sends
+            // the post back or leaves it. Content checks the grant again on the post's own scopes.
+            if (DecisionKinds.Overrides(authorization.Kind, choice) && !await HoldsOverrideAsync(userId, ct))
+            {
+                logger.LogInformation("User {UserId} may not publish despite the publish checks (task {TaskId}).", userId, id);
+                return DecisionResult.Invalid([new(DecisionFieldError.ChoiceField, NotAllowed)]);
+            }
+
             decidedAbout = await store.SeenVersionAsync(row.Id, userId, ct) ?? await PostVersionAsync(tenantId, row, ct);
             // Without knowing what was decided about, nothing is recorded: the person answers again later.
             if (decidedAbout is null) return DecisionResult.Unavailable;
@@ -164,6 +172,14 @@ internal sealed class DecisionService(
         return ApproverSupport.Available
             ? RecordApproverRules.MayAnswerAsync(rule, userId, actorId, grants, clock.GetUtcNow(), ct)
             : Task.FromResult(false);
+    }
+
+    /// <summary>Whether the user holds <c>content.publish-override</c> now, in any scope.</summary>
+    private async Task<bool> HoldsOverrideAsync(string userId, CancellationToken ct)
+    {
+        var now = clock.GetUtcNow();
+        return (await grants.ListAsync(userId, null, ct)).Any(g => g.UserId == userId &&
+            g.Permission == PublishChecks.OverridePermission && g.IsActiveAt(now));
     }
 
     /// <summary>

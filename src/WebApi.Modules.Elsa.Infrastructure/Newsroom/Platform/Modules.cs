@@ -54,6 +54,13 @@ public sealed record WorkflowCommandBody(string CommandId, string Type, int Expe
     public DateTimeOffset? PublishAt { get; init; }
     public DateTimeOffset? DueAt { get; init; }
     public string? Reason { get; init; }
+
+    /// <summary>
+    /// Publish or schedule despite what Content's publish checks found, for this reason (at most 300 characters). Only
+    /// with a person's decision; Content checks that they hold <c>content.publish-override</c> and keeps the reason in
+    /// the post's history.
+    /// </summary>
+    public string? OverrideReason { get; init; }
 }
 
 public sealed record RotaMember(

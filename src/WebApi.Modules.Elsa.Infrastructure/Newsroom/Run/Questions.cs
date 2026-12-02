@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Net;
 using System.Text.Json;
 using Elsa.Extensions;
 using Elsa.Workflows;
@@ -193,7 +194,7 @@ public sealed class AskToHandOver : RunDecisionActivity
 }
 
 [Activity("SoftSquare.Newsroom", "Newsroom decisions",
-    "Asks someone who may publish, on a running shift of the post's unit, to publish it now, schedule it or send it back, and does that in their name.",
+    "Asks someone who may publish, on a running shift of the post's unit, to publish it now, schedule it or send it back, and does that in their name. When Content's publish checks stop it, asks again with what they found: someone who may override publishes anyway with a reason.",
     DisplayName = "Ask to publish")]
 [FlowNode(Published, PublishedAskTakeDown, Scheduled, Returned, Moved, Refused, ProjectEnded)]
 public sealed class AskToPublish : RunDecisionActivity
@@ -205,7 +206,15 @@ public sealed class AskToPublish : RunDecisionActivity
     public const string Moved = "Moved";
     private const string Permission = "content.publish";
 
+    /// <summary>What the publish checks found (<see cref="StoppedByChecks"/>), until the post changes.</summary>
+    internal const string StoppedProperty = "publishChecks";
+
+    /// <summary>The version a person left as it was after the checks stopped it: nothing is asked until the post changes.</summary>
+    internal const string LeftProperty = "publishChecksLeft";
+
     private protected override string Kind => DecisionKinds.Publish;
+
+    private protected override bool Asks(string kind) => kind is DecisionKinds.Publish or DecisionKinds.PublishChecks;
 
     private static bool Open(PostSnapshot post) => post.State is "Approved" or "AwaitingDeskReapproval";
 
@@ -217,40 +226,130 @@ public sealed class AskToPublish : RunDecisionActivity
     private protected override Task<Ask> PrepareAsync(ActivityExecutionContext context, RunBindingRow binding,
         PostSnapshot post, CancellationToken ct)
     {
-        if (!Open(post)) return Task.FromResult(Ask.Not(WaitStep.Done(Without(post))));
+        if (!Open(post))
+        {
+            Forget(context);
+            return Task.FromResult(Ask.Not(WaitStep.Done(Without(post))));
+        }
+
+        // Left as it was: the post has to change first.
+        if (context.GetProperty<string>(LeftProperty) == post.Version.ToString(CultureInfo.InvariantCulture))
+            return Task.FromResult(Ask.Not(OnPost(binding)));
+
         var unit = post.UnitId ?? binding.SectionId;
+        var stopped = StoppedByChecks.Read(context.GetProperty<string>(StoppedProperty));
+        // What the checks found is about the version they checked; a changed post is asked about from the start.
+        if (stopped is null || stopped.Version != post.Version)
+        {
+            Forget(context);
+            stopped = null;
+        }
+
         return Task.FromResult(new Ask(new DecisionAssignee { UnitId = unit.ToString("N"), Permission = Permission }, null)
         {
-            UnitId = unit
+            UnitId = unit, Kind = stopped is null ? null : DecisionKinds.PublishChecks, Checks = stopped?.Lines
         });
     }
 
     private protected override Task<string?> MootAsync(ActivityExecutionContext context, RunBindingRow binding,
-        PostSnapshot post, RunAuthorization authorization, DecisionAssignee assignee, CancellationToken ct) =>
-        Task.FromResult(Open(post) ? null : Without(post));
+        PostSnapshot post, RunAuthorization authorization, DecisionAssignee assignee, CancellationToken ct)
+    {
+        if (!Open(post)) return Task.FromResult<string?>(Without(post));
+        // The findings were about another version: the post is asked about again.
+        if (authorization.Kind == DecisionKinds.PublishChecks && post.Version != authorization.AskedVersion)
+        {
+            Forget(context);
+            return Task.FromResult<string?>(AskAnew);
+        }
+
+        return Task.FromResult<string?>(null);
+    }
 
     private protected override Carry CarryOut(RunAuthorization authorization, string choice,
-        IReadOnlyDictionary<string, JsonElement> fields) => choice switch
+        IReadOnlyDictionary<string, JsonElement> fields)
     {
-        DecisionKinds.Choices.Publish => new(new WorkflowCommandBody("", "publish", 0),
-            fields.TryGetValue(DecisionKinds.Fields.TakeDownLater, out var later) && later.ValueKind == JsonValueKind.True
-                ? PublishedAskTakeDown
-                : Published),
-        DecisionKinds.Choices.Schedule => new(new WorkflowCommandBody("", "schedule", 0)
+        var published = fields.TryGetValue(DecisionKinds.Fields.TakeDownLater, out var later) && later.ValueKind == JsonValueKind.True
+            ? PublishedAskTakeDown
+            : Published;
+        if (authorization.Kind == DecisionKinds.PublishChecks)
+            return choice switch
+            {
+                DecisionKinds.Choices.PublishAnyway => new(new WorkflowCommandBody("", "publish", 0)
+                {
+                    OverrideReason = DecisionKinds.OverrideReason(fields)
+                }, published),
+                DecisionKinds.Choices.ScheduleAnyway => new(new WorkflowCommandBody("", "schedule", 0)
+                {
+                    PublishAt = DecisionKinds.Time(fields, DecisionKinds.Fields.PublishAt),
+                    OverrideReason = DecisionKinds.OverrideReason(fields)
+                }, Scheduled),
+                DecisionKinds.Choices.Return => new(AskToReview.SendBack(fields), Returned),
+                DecisionKinds.Choices.Leave => new(null, AskAnew),
+                _ => throw new InvalidOperationException($"'{choice}' is not an answer to this question.")
+            };
+
+        return choice switch
         {
-            PublishAt = DecisionKinds.Time(fields, DecisionKinds.Fields.PublishAt)
-        }, Scheduled),
-        DecisionKinds.Choices.Return => new(AskToReview.SendBack(fields), Returned),
-        _ => throw new InvalidOperationException($"'{choice}' is not an answer to this question.")
-    };
+            DecisionKinds.Choices.Publish => new(new WorkflowCommandBody("", "publish", 0), published),
+            DecisionKinds.Choices.Schedule => new(new WorkflowCommandBody("", "schedule", 0)
+            {
+                PublishAt = DecisionKinds.Time(fields, DecisionKinds.Fields.PublishAt)
+            }, Scheduled),
+            DecisionKinds.Choices.Return => new(AskToReview.SendBack(fields), Returned),
+            _ => throw new InvalidOperationException($"'{choice}' is not an answer to this question.")
+        };
+    }
+
+    /// <summary>"Leave it": nothing is asked until the post changes.</summary>
+    private protected override Task<WaitStep> SetAsideAsync(ActivityExecutionContext context, RunBindingRow binding,
+        RunAuthorization authorization, CancellationToken ct)
+    {
+        context.SetProperty(LeftProperty, authorization.AskedVersion.ToString(CultureInfo.InvariantCulture));
+        context.AddExecutionLogEntry("Left", $"Left as it was after the publish checks stopped version {authorization.AskedVersion}.");
+        return Task.FromResult(OnPost(binding).Until(Soon(context)));
+    }
+
+    /// <summary>
+    /// The publish checks stopped the publish or schedule: the question is asked again with what they found. An override
+    /// Content refused (the person does not hold it on this post) asks that question again too, for someone who does.
+    /// </summary>
+    private protected override Task<WaitStep?> RefusedAsync(ActivityExecutionContext context, RunBindingRow binding,
+        RunAuthorization authorization, WorkflowCommandBody command, PlatformAnswer answer, CancellationToken ct)
+    {
+        if (PublishChecks.Of(answer) is { } lines)
+        {
+            context.SetProperty(StoppedProperty, new StoppedByChecks(command.ExpectedVersion, lines).Serialize());
+            context.SetProperty<string?>(LeftProperty, null);
+            context.JournalData["PublishChecks"] = lines.Count;
+            context.AddExecutionLogEntry("Stopped by the publish checks",
+                $"{lines.Count(l => l.Level != PublishCheckLine.Warning)} finding(s) stop version {command.ExpectedVersion}.");
+            return Task.FromResult<WaitStep?>(OnPost(binding).Until(Soon(context)));
+        }
+
+        if (command.OverrideReason is not null && answer.Status == HttpStatusCode.Forbidden &&
+            authorization.Kind == DecisionKinds.PublishChecks)
+            return Task.FromResult<WaitStep?>(OnPost(binding).Until(Soon(context)));
+
+        return Task.FromResult<WaitStep?>(null);
+    }
 
     private protected override Task CarriedOutAsync(ActivityExecutionContext context, RunBindingRow binding,
-        string outcome, CancellationToken ct) => outcome switch
+        string outcome, CancellationToken ct)
     {
-        Returned => AskToReview.ReportAsync(context, binding, ProjectStates.ReadyForDesk, ProjectStates.InProduction, ct),
-        Scheduled => AskToReview.ReportAsync(context, binding, ProjectStates.ReadyForDesk, ProjectStates.Scheduled, ct),
-        _ => Task.CompletedTask // NewsRoom follows Content's own publication
-    };
+        Forget(context);
+        return outcome switch
+        {
+            Returned => AskToReview.ReportAsync(context, binding, ProjectStates.ReadyForDesk, ProjectStates.InProduction, ct),
+            Scheduled => AskToReview.ReportAsync(context, binding, ProjectStates.ReadyForDesk, ProjectStates.Scheduled, ct),
+            _ => Task.CompletedTask // NewsRoom follows Content's own publication
+        };
+    }
+
+    private static void Forget(ActivityExecutionContext context)
+    {
+        context.SetProperty<string?>(StoppedProperty, null);
+        context.SetProperty<string?>(LeftProperty, null);
+    }
 }
 
 [Activity("SoftSquare.Newsroom", "Newsroom decisions",

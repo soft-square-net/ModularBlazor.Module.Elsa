@@ -16,6 +16,8 @@ internal static class DecisionKinds
     public const string Review = "review";
     public const string HandOver = "hand-over";
     public const string Publish = "publish";
+    /// <summary>Asked when Content's publish checks stopped what a <see cref="Publish"/> answer chose.</summary>
+    public const string PublishChecks = "publish-checks";
     public const string TakeDown = "take-down";
 
     public static class Choices
@@ -28,6 +30,9 @@ internal static class DecisionKinds
         public const string Publish = "publish";
         public const string Schedule = "schedule";
         public const string TakeDown = "take-down";
+        public const string PublishAnyway = "publish-anyway";
+        public const string ScheduleAnyway = "schedule-anyway";
+        public const string Leave = "leave";
     }
 
     public static class Fields
@@ -36,11 +41,16 @@ internal static class DecisionKinds
         public const string PublishAt = "publishAt";
         public const string TakeDownLater = "takeDownLater";
         public const string At = "at";
+        public const string OverrideReason = "overrideReason";
     }
 
     private const int TitleLength = 80;
+    private const string English = "en";
+    private const string Arabic = "ar";
 
-    public static DecisionQuestion Question(RunAuthorization authorization, string? postTitle, string? currentReviewer)
+    /// <param name="checks">For <see cref="PublishChecks"/>: what the publish checks found.</param>
+    public static DecisionQuestion Question(RunAuthorization authorization, string? postTitle, string? currentReviewer,
+        IReadOnlyList<PublishCheckLine>? checks = null)
     {
         var name = Short(postTitle);
         var id = authorization.PostId.ToString(CultureInfo.InvariantCulture);
@@ -74,6 +84,24 @@ internal static class DecisionKinds
                     Text(Fields.Reason, "Reason, if you send it back", "السبب عند الإعادة"),
                     Flag(Fields.TakeDownLater, "Ask about taking it down later (for \"Publish now\")",
                         "السؤال لاحقًا عن إزالتها (عند اختيار «نشر الآن»)"))),
+            PublishChecks => Build($"The publish checks stopped {en}", $"أوقفت فحوص النشر {ar}",
+                $"Content's publish checks stopped publishing {en}. What they found:\n{Findings(checks, English)}\n" +
+                "Someone who may publish despite the checks (content.publish-override) can choose \"Publish anyway\" or \"Schedule anyway\" with a reason: the post's history keeps it, and the findings. Anyone else can \"Send back\" the post to its author, or \"Leave it\": nothing is done, and the question is asked again once the post changes.",
+                $"أوقفت فحوص النشر نشر {ar}. ما وجدته:\n{Findings(checks, Arabic)}\n" +
+                "يستطيع من يملك صلاحية النشر رغم الفحوص (content.publish-override) أن يختار «نشر رغم ذلك» أو «جدولة رغم ذلك» مع ذكر السبب، ويُحفظ السبب والنتائج في سجل المادة. ويستطيع غيره «إعادة» المادة إلى كاتبها أو «تركها»: لا يُنفَّذ شيء، ويُعاد السؤال عند تغيّر المادة.",
+                [
+                    Choice(Choices.PublishAnyway, "Publish anyway", "نشر رغم ذلك"),
+                    Choice(Choices.ScheduleAnyway, "Schedule anyway", "جدولة رغم ذلك"),
+                    Choice(Choices.Return, "Send back", "إعادة", true),
+                    Choice(Choices.Leave, "Leave it", "تركها")
+                ],
+                Schema(
+                    Field(Fields.OverrideReason, new() { ["type"] = "string", ["x-multiline"] = true, ["maxLength"] = Run.PublishChecks.MaxReason },
+                        "Why publish anyway (kept in the post's history)", "سبب النشر رغم الفحوص (يُحفظ في سجل المادة)"),
+                    Moment(Fields.PublishAt, "Publish at (for \"Schedule anyway\")", "وقت النشر (عند اختيار «جدولة رغم ذلك»)"),
+                    Text(Fields.Reason, "Reason, if you send it back", "السبب عند الإعادة"),
+                    Flag(Fields.TakeDownLater, "Ask about taking it down later (for \"Publish anyway\")",
+                        "السؤال لاحقًا عن إزالتها (عند اختيار «نشر رغم ذلك»)"))),
             TakeDown => Build($"Take down {en}", $"إزالة {ar} من النشر",
                 $"If you choose \"Take down\", the published version of {en} is taken offline in your name: now, or at the time you give. Your right to do so is checked when it happens. A version published again meanwhile is left alone.",
                 $"إذا اخترت «إزالة» فستُزال النسخة المنشورة من {ar} باسمك: الآن أو في الوقت الذي تحدده، ويُتحقق من صلاحيتك عند التنفيذ. أي نسخة يُعاد نشرها قبل ذلك تُترك كما هي.",
@@ -93,9 +121,59 @@ internal static class DecisionKinds
             if (at <= now) return [new(Fields.PublishAt, "too-small")];
         }
 
+        if (kind == PublishChecks && choice is Choices.PublishAnyway or Choices.ScheduleAnyway)
+        {
+            if (!fields.TryGetValue(Fields.OverrideReason, out var reason) || reason.ValueKind != JsonValueKind.String ||
+                string.IsNullOrWhiteSpace(reason.GetString()))
+                return [new(Fields.OverrideReason, "required")];
+            if (choice == Choices.ScheduleAnyway)
+            {
+                if (Time(fields, Fields.PublishAt) is not { } at) return [new(Fields.PublishAt, "required")];
+                if (at <= now) return [new(Fields.PublishAt, "too-small")];
+            }
+        }
+
         if (kind == TakeDown && choice == Choices.TakeDown && Time(fields, Fields.At) is { } when && when <= now)
             return [new(Fields.At, "too-small")];
         return [];
+    }
+
+    /// <summary>Whether the choice publishes despite the publish checks, which only a holder of the override may answer.</summary>
+    public static bool Overrides(string kind, string choice) =>
+        kind == PublishChecks && choice is Choices.PublishAnyway or Choices.ScheduleAnyway;
+
+    /// <summary>The override's reason as the answer gave it; null when there is none.</summary>
+    public static string? OverrideReason(IReadOnlyDictionary<string, JsonElement> fields) =>
+        fields.TryGetValue(Fields.OverrideReason, out var value) && value.ValueKind == JsonValueKind.String &&
+        value.GetString()?.Trim() is { Length: > 0 } reason
+            ? reason
+            : null;
+
+    /// <summary>The findings as lines of the question's text.</summary>
+    private static string Findings(IReadOnlyList<PublishCheckLine>? checks, string language)
+    {
+        if (checks is not { Count: > 0 })
+            return language == Arabic ? "• لم تذكر الفحوص تفاصيل." : "• The checks gave no details.";
+        var lines = checks.Take(Run.PublishChecks.MaxLines).Select(line =>
+        {
+            var level = (line.Level, language) switch
+            {
+                (PublishCheckLine.Blocks, Arabic) => "يمنع النشر",
+                (PublishCheckLine.Missing, Arabic) => "لم يُجب",
+                (PublishCheckLine.Warning, Arabic) => "تنبيه",
+                (PublishCheckLine.Blocks, _) => "blocks",
+                (PublishCheckLine.Missing, _) => "did not answer",
+                _ => "warning"
+            };
+            var source = line.Rule is { Length: > 0 } rule ? $"{line.Check}: {rule}" : line.Check;
+            var fix = line.Fix is { Length: > 0 } how ? (language == Arabic ? $" (الحل: {how})" : $" (fix: {how})") : "";
+            return $"• [{level}] {source}: {line.Message}{fix}";
+        }).ToList();
+        if (checks.Count > Run.PublishChecks.MaxLines)
+            lines.Add(language == Arabic
+                ? $"• و{checks.Count - Run.PublishChecks.MaxLines} غيرها في صفحة المادة."
+                : $"• and {checks.Count - Run.PublishChecks.MaxLines} more on the post's page.");
+        return string.Join('\n', lines);
     }
 
     public static DateTimeOffset? Time(IReadOnlyDictionary<string, JsonElement> fields, string name) =>
