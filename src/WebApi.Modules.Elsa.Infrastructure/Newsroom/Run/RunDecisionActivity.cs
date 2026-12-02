@@ -19,6 +19,10 @@ public sealed record Ask(DecisionAssignee? Assignee, WaitStep? Instead)
     public Guid? UnitId { get; init; }
     public string? NewReviewer { get; init; }
     public DateTimeOffset? Publication { get; init; }
+    /// <summary>Another kind of question than the activity's own (<see cref="RunDecisionActivity.Asks"/>).</summary>
+    public string? Kind { get; init; }
+    /// <summary>For <see cref="DecisionKinds.PublishChecks"/>: what the publish checks found.</summary>
+    public IReadOnlyList<PublishCheckLine>? Checks { get; init; }
     public static Ask Not(WaitStep step) => new(null, step);
 }
 
@@ -68,6 +72,24 @@ public abstract class RunDecisionActivity : RunActivity
 
     private protected static string AskAnew => AskAgain;
 
+    /// <summary>The kinds of question the activity asks: its own, and any it asks instead (<see cref="Ask.Kind"/>).</summary>
+    private protected virtual bool Asks(string kind) => kind == Kind;
+
+    /// <summary>
+    /// After an answer whose <see cref="CarryOut"/> was <see cref="AskAnew"/> with no command: the answer is spent, and the
+    /// activity waits as this says before it asks again.
+    /// </summary>
+    private protected virtual Task<WaitStep> SetAsideAsync(ActivityExecutionContext context, RunBindingRow binding,
+        RunAuthorization authorization, CancellationToken ct) => Task.FromResult(OnPost(binding).Until(Soon(context)));
+
+    /// <summary>
+    /// Content refused the command an answer stood for. Null: the answer ends the activity as <see cref="Refused"/>.
+    /// Otherwise the answer is spent as having decided nothing, and the activity waits as this says before it asks again.
+    /// </summary>
+    private protected virtual Task<WaitStep?> RefusedAsync(ActivityExecutionContext context, RunBindingRow binding,
+        RunAuthorization authorization, WorkflowCommandBody command, PlatformAnswer answer, CancellationToken ct) =>
+        Task.FromResult<WaitStep?>(null);
+
     private protected abstract Carry CarryOut(RunAuthorization authorization, string choice,
         IReadOnlyDictionary<string, JsonElement> fields);
 
@@ -113,14 +135,14 @@ public abstract class RunDecisionActivity : RunActivity
             var ask = await PrepareAsync(context, binding, post, ct);
             if (ask.Instead is { } instead) return instead;
 
-            var authorization = new RunAuthorization(Kind, binding.PostId, binding.PressId, binding.RootInstanceId)
+            var authorization = new RunAuthorization(ask.Kind ?? Kind, binding.PostId, binding.PressId, binding.RootInstanceId)
             {
                 AskedVersion = post.Version, NewReviewer = ask.NewReviewer, Publication = ask.Publication
             };
             var due = await DueAsync(context, binding, ask.UnitId ?? post.UnitId ?? binding.SectionId, ct);
             var task = new NewDecisionTask(TaskId(context, tenant, sequence), context.WorkflowExecutionContext.Id,
                 context.WorkflowExecutionContext.Workflow.Identity.DefinitionId, context.Id,
-                DecisionKinds.Question(authorization, post.Title, post.AssigneeId), ask.Assignee!, due)
+                DecisionKinds.Question(authorization, post.Title, post.AssigneeId, ask.Checks), ask.Assignee!, due)
             {
                 Authorization = authorization.Serialize()
             };
@@ -129,7 +151,7 @@ public abstract class RunDecisionActivity : RunActivity
             // A new question gets its own alerts.
             foreach (var flag in new[] { "alertHolder", "alertLead", "alertManager", "alertNobody" })
                 context.SetProperty<string?>(flag, null);
-            context.AddExecutionLogEntry("Asked", $"Asked to {Kind} (task {row.Id}).");
+            context.AddExecutionLogEntry("Asked", $"Asked to {authorization.Kind} (task {row.Id}).");
         }
 
         var assignee = row.Assignee;
@@ -157,7 +179,7 @@ public abstract class RunDecisionActivity : RunActivity
     {
         var authorization = RunAuthorization.Read(row.Authorization!);
         // The task is this run's own, about its own post: anything else is not carried out.
-        if (authorization.Kind != Kind || authorization.RunId != binding.RootInstanceId ||
+        if (!Asks(authorization.Kind) || authorization.RunId != binding.RootInstanceId ||
             authorization.PostId != binding.PostId || authorization.PressId != binding.PressId ||
             row.WorkflowInstanceId != context.WorkflowExecutionContext.Id || row.ActivityInstanceId != context.Id)
             throw new InvalidOperationException($"Decision task {row.Id} does not authorize this step.");
@@ -171,7 +193,13 @@ public abstract class RunDecisionActivity : RunActivity
             context.Set(Reason, given.GetString());
 
         var carry = CarryOut(authorization, answer.Choice, fields);
-        if (carry.Command is not { } command) return Done(context, await SpendAsync(context, row, carry.Outcome, ct));
+        if (carry.Command is not { } command)
+        {
+            if (carry.Outcome != AskAgain) return Done(context, await SpendAsync(context, row, carry.Outcome, ct));
+            var aside = await SetAsideAsync(context, binding, authorization, ct);
+            await SpendAsync(context, row, AskAgain, ct);
+            return aside;
+        }
         if (row.AnsweredVersion is not { } version)
             throw new InvalidOperationException($"Decision task {row.Id} does not say what was decided about.");
 
@@ -213,6 +241,12 @@ public abstract class RunDecisionActivity : RunActivity
 
         context.Set(Reason, result.Reason());
         context.AddExecutionLogEntry("Refused", result.Reason());
+        if (await RefusedAsync(context, binding, authorization, command, result, ct) is { } next)
+        {
+            await SpendAsync(context, row, AskAgain, ct);
+            return next;
+        }
+
         return Done(context, await SpendAsync(context, row, Refused, ct));
     }
 

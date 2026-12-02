@@ -238,6 +238,144 @@ public sealed class RunFlowRuns(PostgresServer server) : IAsyncLifetime
         (await RowAsync(refused)).UsedOutcome.ShouldBe(RunDecisionActivity.Refused);
     }
 
+    // The publish checks
+
+    private const string Overrider = "omar";
+    private const string OverrideReason = "The editor-in-chief signed it off.";
+
+    private static readonly object[] AltMissing =
+    [
+        new { module = "seo", check = "seo", level = "warning", rule = "title-length", message = "The title is long." },
+        new { module = "seo", check = "seo", level = "blocks", rule = "image-alt", message = "The image has no alt text.", fix = "Describe the image." }
+    ];
+
+    /// <summary>The post approved, with the publish checks finding <see cref="AltMissing"/>, and omar holding the override.</summary>
+    private async Task ApprovedWithFindingsAsync()
+    {
+        _grants.OnShift(Overrider, Section, "content.publish");
+        _grants.Standing(Overrider, Section, PublishChecks.OverridePermission);
+        _platform.BlockingChecks = AltMissing;
+        await ProduceAsync();
+        await AnswerAsync(DecisionKinds.HandIn, Writer, "hand-in");
+        await AnswerAsync(DecisionKinds.Review, Reviewer, "approve");
+    }
+
+    [Fact]
+    public async Task When_the_publish_checks_stop_it_the_question_shows_the_findings_and_an_override_holder_publishes_anyway()
+    {
+        await ApprovedWithFindingsAsync();
+
+        var stopped = await AnswerAsync(DecisionKinds.Publish, Publisher, "publish");
+
+        var checks = await AskedAsync(DecisionKinds.PublishChecks);
+        Post.State.ShouldBe("Approved");
+        (await RowAsync(stopped)).UsedOutcome.ShouldBe("AskAgain"); // decided nothing: not "Refused"
+        var message = checks.ReadQuestion().Messages!["en"];
+        message.ShouldContain("[blocks] seo: image-alt: The image has no alt text. (fix: Describe the image.)");
+        message.ShouldContain("[warning] seo: title-length: The title is long.");
+        message.IndexOf("image-alt", StringComparison.Ordinal).ShouldBeLessThan(message.IndexOf("title-length", StringComparison.Ordinal));
+        checks.ReadQuestion().Messages!["ar"].ShouldContain("[يمنع النشر] seo: image-alt");
+        checks.ReadQuestion().Choices.Select(c => c.Key)
+            .ShouldBe(["publish-anyway", "schedule-anyway", "return", "leave"]);
+
+        // Who does not hold the override may not choose it; and an override needs a reason.
+        var notAllowed = await AnswerRawAsync(checks.Id, Publisher, "publish-anyway", new { overrideReason = OverrideReason });
+        notAllowed.Status.ShouldBe(400);
+        notAllowed.Problem!.Errors.ShouldHaveSingleItem().Code.ShouldBe(DecisionService.NotAllowed);
+        var noReason = await AnswerRawAsync(checks.Id, Overrider, "publish-anyway", new { overrideReason = "  " });
+        noReason.Status.ShouldBe(400);
+        noReason.Problem!.Errors.ShouldHaveSingleItem().Field.ShouldBe(DecisionKinds.Fields.OverrideReason);
+
+        await AnswerAsync(DecisionKinds.PublishChecks, Overrider, "publish-anyway", new { overrideReason = OverrideReason });
+
+        await Replica.UntilAsync(() => Post.State == "Published", "the publication");
+        var publish = _platform.Commands.Where(c => c.Type == "publish").ShouldHaveSingleItem();
+        publish.OverrideReason.ShouldBe(OverrideReason);
+        publish.Decision.ShouldBe(new CommandDecision(Overrider, checks.Id));
+        (await RowAsync(checks.Id)).UsedOutcome.ShouldBe(AskToPublish.Published);
+    }
+
+    [Fact]
+    public async Task A_stopped_schedule_is_scheduled_anyway_with_the_reason()
+    {
+        await ApprovedWithFindingsAsync();
+        var at = DateTimeOffset.UtcNow.AddHours(2);
+        await AnswerAsync(DecisionKinds.Publish, Publisher, "schedule", new { publishAt = at });
+        var checks = await AskedAsync(DecisionKinds.PublishChecks);
+
+        var noTime = await AnswerRawAsync(checks.Id, Overrider, "schedule-anyway", new { overrideReason = OverrideReason });
+        noTime.Problem!.Errors.ShouldHaveSingleItem().Field.ShouldBe(DecisionKinds.Fields.PublishAt);
+        await AnswerAsync(DecisionKinds.PublishChecks, Overrider, "schedule-anyway",
+            new { overrideReason = OverrideReason, publishAt = at });
+
+        await Replica.UntilAsync(() => Post.State == "Scheduled", "the schedule");
+        var schedule = _platform.Commands.Where(c => c.Type == "schedule").ShouldHaveSingleItem();
+        schedule.OverrideReason.ShouldBe(OverrideReason);
+        schedule.PublishAt!.Value.ShouldBe(at, TimeSpan.FromSeconds(1));
+        schedule.Decision!.UserId.ShouldBe(Overrider);
+    }
+
+    [Fact]
+    public async Task Someone_without_the_override_sends_the_post_back_from_the_findings()
+    {
+        await ApprovedWithFindingsAsync();
+        await AnswerAsync(DecisionKinds.Publish, Publisher, "publish");
+
+        await AnswerAsync(DecisionKinds.PublishChecks, Publisher, "return", new { reason = "Add the alt text." });
+
+        await Replica.UntilAsync(() => Post.State == "Returned", "the return");
+        _platform.Commands.ShouldNotContain(c => c.Type == "publish" || c.OverrideReason != null);
+        var back = _platform.Commands.Where(c => c.Type == "set-state" && c.State == "returned").ShouldHaveSingleItem();
+        back.Decision!.UserId.ShouldBe(Publisher);
+    }
+
+    [Fact]
+    public async Task Left_as_it_is_nothing_is_asked_until_the_post_changes_and_then_it_is_asked_from_the_start()
+    {
+        await ApprovedWithFindingsAsync();
+        await AnswerAsync(DecisionKinds.Publish, Publisher, "publish");
+        var left = await AnswerAsync(DecisionKinds.PublishChecks, Publisher, "leave");
+
+        await SignalPostAsync(); // nothing changed
+        await _replica.SweepAsync(Tenants.A);
+        await Task.Delay(1500, Ct);
+        (await OpenTasksAsync()).ShouldBeEmpty();
+        (await RowAsync(left)).UsedOutcome.ShouldBe("AskAgain");
+        Post.State.ShouldBe("Approved");
+
+        // The alt text is added: a new version, and the checks find nothing now.
+        _platform.Change(() =>
+        {
+            _platform.BlockingChecks = null;
+            Post.Version++;
+        });
+        await SignalPostAsync();
+
+        await AnswerAsync(DecisionKinds.Publish, Publisher, "publish");
+        await Replica.UntilAsync(() => Post.State == "Published", "the publication");
+        _platform.Commands.Where(c => c.Type == "publish").ShouldHaveSingleItem().OverrideReason.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task An_override_Content_refuses_asks_the_findings_again_for_someone_who_holds_it()
+    {
+        await ApprovedWithFindingsAsync();
+        _platform.RefusedOverrides.Add(Overrider);
+        await AnswerAsync(DecisionKinds.Publish, Publisher, "publish");
+
+        var refused = await AnswerAsync(DecisionKinds.PublishChecks, Overrider, "publish-anyway",
+            new { overrideReason = OverrideReason });
+
+        var again = await AskedAsync(DecisionKinds.PublishChecks, after: refused);
+        again.ReadQuestion().Messages!["en"].ShouldContain("image-alt");
+        Post.State.ShouldBe("Approved");
+        (await RowAsync(refused)).UsedOutcome.ShouldBe("AskAgain");
+    }
+
+    private async Task<List<DecisionTaskRow>> OpenTasksAsync() =>
+        await DatabaseAsync(db => db.Set<DecisionTaskRow>().AsNoTracking()
+            .Where(t => t.State == DecisionTaskState.Open).ToListAsync(Ct));
+
     [Fact]
     public async Task A_run_goes_on_after_a_restart_and_an_answer_is_still_used_once()
     {

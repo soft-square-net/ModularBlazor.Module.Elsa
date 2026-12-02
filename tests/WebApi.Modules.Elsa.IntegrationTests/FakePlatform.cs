@@ -109,6 +109,15 @@ internal sealed class FakePlatform : HttpMessageHandler
     /// <summary>People whose decisions Content refuses: they lack the right now.</summary>
     public HashSet<string> RefusedDeciders { get; } = [];
 
+    /// <summary>
+    /// What Content's publish checks find on a run's publish or schedule with a decision: while set, such a command is
+    /// refused with 422 and these <c>checks</c>, unless it carries an override reason.
+    /// </summary>
+    public object[]? BlockingChecks;
+
+    /// <summary>People whose override Content refuses: they do not hold content.publish-override on the post.</summary>
+    public HashSet<string> RefusedOverrides { get; } = [];
+
     public List<UnitMember> Members { get; } = [];
     public int ProcessingMinutes { get; set; } = 60;
     public string? PublishRefusal;
@@ -339,6 +348,13 @@ internal sealed class FakePlatform : HttpMessageHandler
         if (command.ExpectedVersion != (content?.Version ?? post.Version)) return Conflict("Stale version.");
         var by = command.Decision?.UserId;
         if (by is not null && RefusedDeciders.Contains(by)) return Forbidden("The person who decided may not do this.");
+        if (command.OverrideReason is not null && (by is null || command.Type is not ("publish" or "schedule")))
+            return BadRequest("overrideReason needs a person's decision, on publish or schedule.");
+        if (by is not null && command.Type is "publish" or "schedule" && BlockingChecks is { } checks)
+        {
+            if (command.OverrideReason is null) return ChecksStopped(checks);
+            if (RefusedOverrides.Contains(by)) return Forbidden("Publishing despite the publish checks needs content.publish-override.");
+        }
 
         var ownerMayEdit = post.State is "Draft" or "Returned" or "Submitted";
         switch (command.Type)
@@ -399,6 +415,19 @@ internal sealed class FakePlatform : HttpMessageHandler
         Commands.Enqueue(command);
         return Json(new { postId = post.Id, replayed = false });
     }
+
+    private static HttpResponseMessage ChecksStopped(object[] checks) => new(HttpStatusCode.UnprocessableEntity)
+    {
+        Content = new StringContent(JsonSerializer.Serialize(new
+        {
+            title = "The publish checks stopped it.", status = 422, detail = "The image has no alt text.", checks
+        }, JsonSerializerOptions.Web), Encoding.UTF8, "application/problem+json")
+    };
+
+    private static HttpResponseMessage BadRequest(string detail) => new(HttpStatusCode.BadRequest)
+    {
+        Content = new StringContent(JsonSerializer.Serialize(new { detail }))
+    };
 
     private static HttpResponseMessage Forbidden(string detail) => new(HttpStatusCode.Forbidden)
     {

@@ -248,10 +248,22 @@ hand-over the new reviewer. A workflow's author places the question and sets its
 | Ask to hand over the review | holders of `content.transfer` on shift in the post's unit | Hand over; Keep | `assign` to the reviewer named in the question |
 | Ask to publish | holders of `content.publish` on shift | Publish now; Schedule; Send back | `publish`, `schedule` or `set-state` |
 | Ask to take down | holders of `content.publish` on shift | Take down, now or at a time; Keep it published | `unpublish` |
+| (Ask to publish, after the publish checks stopped it) | holders of `content.publish` on shift | Publish anyway; Schedule anyway (both: holders of `content.publish-override` only, with a reason); Send back; Leave it | `publish` or `schedule` with `overrideReason`, or `set-state` |
 
 - An answer is used **once**: its command carries the task's id, which Content takes only once.
 - It is about the post as the person saw it when they opened the question. If the post changed since, Content refuses and
-  the person is asked again. Any other refusal ends the activity with `Refused` and its reason.
+  the person is asked again. Any other refusal ends the activity with `Refused` and its reason, except the publish
+  checks' (below).
+- **The publish checks.** Before a version goes live Content asks every publish check (Module.Seo's, for one). When
+  they stop a publish or schedule (422 with `checks`), *Ask to publish* does not fail: the answer is spent as having
+  decided nothing, and the same people get a new question that lists what the checks found (blocking findings and
+  checks that did not answer first, at most 12, with the fix when there is one). Who holds `content.publish-override`
+  may choose **Publish anyway** or **Schedule anyway** with a reason (at most 300 characters); the command carries it
+  as `overrideReason`, and Content keeps it, with the findings, in the post's history. Anyone else who is asked is
+  refused those two choices and can **Send back** the post or **Leave it**: nothing is done, and nothing is asked
+  until the post changes, when the publish question comes again from the start. A changed post also takes back an
+  open findings question. If Content refuses an override (the person does not hold it on this post), the findings
+  are asked again.
 - Answering grants nothing: Content checks that the person may do it when the command arrives.
 - A role question reaches people through their **shift** roles. A standing grant alone does not put someone on shift.
 - If nobody is on shift, the unit's manager is told at once. A late question is reported to its holder when it is due,
