@@ -90,7 +90,7 @@ public sealed class EnsurePostInUnitCategories : NewsroomActivity
             ?? throw new InvalidOperationException($"Project {projectId} has no Section to file its post in.");
         var served = await context.GetRequiredService<OrganizationModuleApi>().CategoriesAsync(unitId, ct);
         if (served is null) return await SendBackAsync($"The Section {unitId} is not known to Organization.");
-        if (!UnitCategories.Covers(served, post.Categories))
+        if (!await content.SectionServesAsync(served, post, ct))
             return await SendBackAsync("None of the post's categories belongs to the Section.");
 
         if (post.UnitId != unitId)

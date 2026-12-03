@@ -178,6 +178,11 @@ Their type names in a definition are `SoftSquare.Newsroom.<name>`.
 | `WaitForPublication` | `EndOnRefiling` | `Published`, `BackToDesk`, `Refiled` | |
 | `Notify` | `UserId`, `ToProjectAuthor` or `UnitPath`, `NotificationType`, `Message` | `Done` | |
 
+- **Section categories.** A Section serves a post when its categories list one of the post's category ids (such as
+  `daily-42`), the Taxonomies term id one of those categories points to (such as `42`), or `*`. Matching by id comes
+  first, so a category without a term still works; only when that fails and the Section lists a term does Elsa read the
+  terms from `GET /api/content/categories?pressId=` (a Content from before terms sends none). `EnsurePostInUnitCategories`,
+  the run's **File the post** and the [dry run](#dry-run) use this one rule.
 - **Refiling.** `EnsurePostInUnitCategories` does not stay waiting. To check again when the post's categories or unit
   change, or a moderator approves the project again, connect it to `WaitForRefiling`, and that back to it. On
   `NeedsModeration` it first clears the post's unit, so the moderator can change the categories; the workflow does not

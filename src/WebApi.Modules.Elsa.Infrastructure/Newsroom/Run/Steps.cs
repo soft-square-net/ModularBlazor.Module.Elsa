@@ -39,7 +39,8 @@ public sealed class RunFilePost : RunActivity
 
         var section = project.SectionId ?? binding.SectionId;
         var served = await context.GetRequiredService<OrganizationModuleApi>().CategoriesAsync(section, ct);
-        if (served is null || !UnitCategories.Covers(served, post.Categories))
+        if (served is null ||
+            !await context.GetRequiredService<ContentModuleApi>().SectionServesAsync(served, post, ct))
         {
             var reason = served is null
                 ? $"The Section {section} is not known to Organization."

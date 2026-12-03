@@ -163,7 +163,7 @@ internal sealed class DryRunner(
                 if ((Id(ensure.UnitId) ?? run.Unit) is not { } unit)
                     return new("Has no Section to file the post in.", null, true);
                 var served = await organization.CategoriesAsync(unit, ct);
-                return served is not null && UnitCategories.Covers(served, run.Post.Categories)
+                return served is not null && await content.SectionServesAsync(served, run.Post, ct)
                     ? new($"Files post {run.Post.Id} in unit {unit:D} and reports the project InProduction.",
                         EnsurePostInUnitCategories.Filed)
                     : new($"The unit {unit:D} does not serve the post's categories: the project goes back to the moderator.",

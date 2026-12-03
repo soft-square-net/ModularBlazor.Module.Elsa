@@ -834,6 +834,20 @@ public class DefaultWorkflowRuns(PostgresServer server) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ADryRunFilesThePostInASectionThatListsTheTermOfItsCategory()
+    {
+        var replica = await ReplicaAsync();
+        _platform.Posts[42].Categories = ["daily-17"];
+        _platform.CategoryTerms["daily-17"] = 17;
+        _platform.UnitCategories[_section] = ["17"];
+
+        var result = await DryRunAsync(replica, new DryRunRequest(42, _section, DefaultWorkflows.Post));
+
+        var ensure = result!.Workflow!.Steps[0];
+        (ensure.ActivityId, ensure.Outcome).ShouldBe(("ensure", EnsurePostInUnitCategories.Filed));
+    }
+
+    [Fact]
     public async Task ADryRunReportsWhatKeepsAWorkflowFromRunning()
     {
         var replica = await ReplicaAsync();
