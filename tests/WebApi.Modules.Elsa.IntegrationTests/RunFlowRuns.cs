@@ -113,6 +113,23 @@ public sealed class RunFlowRuns(PostgresServer server) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_run_files_its_post_in_a_Section_that_lists_the_term_of_its_category()
+    {
+        _platform.Change(() =>
+        {
+            Post.Categories = ["daily-17"];
+            _platform.CategoryTerms["daily-17"] = 17;
+            _platform.UnitCategories[Section] = ["17"];
+        });
+
+        await ProduceAsync();
+
+        Post.UnitId.ShouldBe(Section);
+        _platform.Commands.Where(c => c.ContentId is null).Select(c => c.Type).ShouldContain("file-in-unit");
+        _project.State.ShouldNotBe(ProjectStates.NeedsModeration);
+    }
+
+    [Fact]
     public async Task A_post_sent_back_is_asked_about_again_with_new_tasks_and_no_old_answer_counts()
     {
         await ProduceAsync();

@@ -226,7 +226,7 @@ when the engine starts the instance, never from a request or an input. A workflo
 
 | Activity | What it does | Outcomes |
 |---|---|---|
-| File the post | binds the post to the run and files it in the project's Section; sends the project back to moderation when the Section does not serve its categories | `Filed`, `NeedsModeration`, `ProjectEnded` |
+| File the post | binds the post to the run and files it in the project's Section; sends the project back to moderation when the Section does not serve its categories (by a category id, the Taxonomies term of a category, or `*`) | `Filed`, `NeedsModeration`, `ProjectEnded` |
 | Produce the contents | runs a content workflow for each content; waits for the required ones, those added later included, not for optional ones; a failed or cancelled content run is shown to the unit's managers and leads | `Produced`, `ProjectEnded` |
 | Content task | files one content, gives it to someone on shift, passes it on when that shift ends, reminds when it is late; shows that it is waiting while someone else locks it | `HandedIn`, `ProjectEnded` |
 | Assign a reviewer | gives the processed post to the least loaded reviewer on shift; takes a review from nobody | `Assigned`, `Moved`, `ProjectEnded` |

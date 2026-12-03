@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Text.Json;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Newsroom.Events;
@@ -90,14 +91,28 @@ internal sealed class HttpUnitRouter(PlatformApi api) : IUnitRouter
 
 /// <summary>
 /// The Section categories rule: a post belongs in a unit when the unit serves one of its categories, or all of them
-/// ("*"). Content enforces the same rule; a copy until Organization.Contracts ships it.
+/// ("*"). A Section lists a category by its Content id (<c>daily-42</c>) or by the Taxonomies term id the category points
+/// to (<c>42</c>), so callers pass both (see <see cref="KeysOf"/>). Content enforces the same rule; a copy until
+/// Organization.Contracts ships it.
 /// </summary>
 public static class UnitCategories
 {
     public const string All = "*";
 
+    /// <param name="categories">The post's category ids, and the term ids of those categories as text.</param>
     public static bool Covers(IReadOnlyCollection<string> served, IReadOnlyCollection<string> categories) =>
         served.Contains(All) || categories.Any(c => served.Contains(c, StringComparer.Ordinal));
+
+    /// <summary>Category ids and term ids (as text) together: what a Section's categories may name.</summary>
+    public static IReadOnlyList<string> KeysOf(IEnumerable<string> categories, IEnumerable<int> termIds) =>
+        [.. categories.Concat(termIds.Select(t => t.ToString(CultureInfo.InvariantCulture))).Distinct(StringComparer.Ordinal)];
+
+    /// <summary>
+    /// Whether the Section lists a term at all (an entry that is a number): when it does not, the post's terms cannot
+    /// change the answer and need not be looked up.
+    /// </summary>
+    public static bool NamesTerms(IReadOnlyCollection<string> served) =>
+        served.Any(s => int.TryParse(s, NumberStyles.None, CultureInfo.InvariantCulture, out _));
 }
 
 /// <summary>How much open work people have.</summary>

@@ -69,6 +69,9 @@ internal sealed class FakePlatform : HttpMessageHandler
     public Dictionary<int, FakePost> Posts { get; } = [];
     public Dictionary<Guid, FakeContent> Contents { get; } = [];
     public Dictionary<Guid, string[]> UnitCategories { get; } = [];
+
+    /// <summary>Content's categories that point to a Taxonomies term (category id → term id); the others have none.</summary>
+    public Dictionary<string, int> CategoryTerms { get; } = [];
     public List<RotaMember> Rota { get; } = [];
     public Guid ShiftUnit { get; set; }
 
@@ -298,6 +301,14 @@ internal sealed class FakePlatform : HttpMessageHandler
                 target.Version++;
                 return Json(Snapshot(target));
             }
+
+            case ("GET", ["api", "content", "categories"]):
+                return Json(Posts.Values.SelectMany(p => p.Categories.Select(c => (Id: c, p.PressId)))
+                    .Concat(CategoryTerms.Keys.Select(c => (Id: c, PressId: "a")))
+                    .DistinctBy(c => c.Id)
+                    .Where(c => !query.TryGetValue("pressId", out var press) || c.PressId == press)
+                    .Select(c => new { id = c.Id, pressId = c.PressId, termId = CategoryTerms.TryGetValue(c.Id, out var t) ? t : (int?)null })
+                    .ToArray());
 
             case ("GET", ["api", "content", "contents"]):
                 return Json(Array.Empty<FakeContent>());

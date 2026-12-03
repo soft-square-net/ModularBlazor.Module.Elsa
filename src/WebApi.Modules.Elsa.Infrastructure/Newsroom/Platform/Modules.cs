@@ -79,6 +79,36 @@ internal sealed class ContentModuleApi(PlatformApi api)
 {
     public Task<PostSnapshot?> PostAsync(int id, CancellationToken ct) => api.FindAsync<PostSnapshot>($"/api/content/posts/{id}", ct);
 
+    /// <summary>A category of <c>GET /api/content/categories</c>: its id and the Taxonomies term it points to, if any.</summary>
+    private sealed record CategoryTerm(string Id, int? TermId);
+
+    /// <summary>
+    /// The Taxonomies terms of these categories of the press, in their order. A category that is no term has none, and so
+    /// has every category of a Content from before terms (it sends no <c>termId</c>).
+    /// </summary>
+    public async Task<IReadOnlyList<int>> TermIdsAsync(string? pressId, IReadOnlyCollection<string> categoryIds, CancellationToken ct)
+    {
+        if (categoryIds.Count == 0) return [];
+        var path = "/api/content/categories" + (string.IsNullOrEmpty(pressId) ? "" : $"?pressId={Uri.EscapeDataString(pressId)}");
+        var terms = (await api.FindAsync<List<CategoryTerm>>(path, ct) ?? [])
+            .Where(c => c.TermId is not null)
+            .GroupBy(c => c.Id, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.First().TermId!.Value, StringComparer.Ordinal);
+        return [.. categoryIds.Where(terms.ContainsKey).Select(id => terms[id]).Distinct()];
+    }
+
+    /// <summary>
+    /// Whether a Section with these categories serves the post (<see cref="UnitCategories"/>): one of them names one of the
+    /// post's categories by id or by the term it points to, or is "*". The terms are looked up only when matching by id
+    /// fails and the Section names a term at all.
+    /// </summary>
+    public async Task<bool> SectionServesAsync(IReadOnlyCollection<string> served, PostSnapshot post, CancellationToken ct)
+    {
+        if (UnitCategories.Covers(served, post.Categories)) return true;
+        if (!UnitCategories.NamesTerms(served)) return false;
+        return UnitCategories.Covers(served, UnitCategories.KeysOf([], await TermIdsAsync(post.PressId, post.Categories, ct)));
+    }
+
     public Task<ContentSnapshot?> ContentAsync(Guid id, CancellationToken ct) =>
         api.FindAsync<ContentSnapshot>($"/api/content/contents/{id:D}", ct);
 

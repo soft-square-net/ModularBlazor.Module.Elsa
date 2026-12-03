@@ -283,6 +283,52 @@ public class NewsroomWorkflowRuns(PostgresServer server) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task APostIsFiledInASectionThatListsTheTermOfOneOfItsCategories()
+    {
+        var replica = await ReplicaAsync();
+        _platform.Posts[42].Categories = ["sport", "daily-17"];
+        _platform.CategoryTerms["daily-17"] = 17;
+        _platform.UnitCategories[_section] = ["17"];
+        await replica.PublishAsync(Tenants.A, Steps(new EnsurePostInUnitCategories(), WaitForAccepted()));
+
+        await replica.ApproveAsync(Tenants.A, _project);
+
+        await Replica.UntilAsync(() => _project.State == ProjectStates.InProduction, "the project in production");
+        _platform.Posts[42].UnitId.ShouldBe(_section);
+        _platform.Count("GET /api/content/categories").ShouldBe(1);
+    }
+
+    [Theory]
+    [InlineData("99")] // another term
+    [InlineData("sport")] // an id, and no term at all: the terms are not looked up
+    public async Task APostWhoseCategoriesAndTermsTheSectionDoesNotListGoesBackToModeration(string served)
+    {
+        var replica = await ReplicaAsync();
+        _platform.Posts[42].Categories = ["daily-17"];
+        _platform.CategoryTerms["daily-17"] = 17;
+        _platform.UnitCategories[_section] = [served];
+        await replica.PublishAsync(Tenants.A, Steps(new EnsurePostInUnitCategories(), WaitForAccepted()));
+
+        await replica.ApproveAsync(Tenants.A, _project);
+
+        _project.State.ShouldBe(ProjectStates.NeedsModeration);
+        _platform.Count("GET /api/content/categories").ShouldBe(served == "sport" ? 0 : 1);
+    }
+
+    [Fact]
+    public async Task ACategoryWithoutATermIsStillMatchedByItsIdWithoutLookingUpTerms()
+    {
+        var replica = await ReplicaAsync();
+        _platform.UnitCategories[_section] = ["news", "17"];
+        await replica.PublishAsync(Tenants.A, Steps(new EnsurePostInUnitCategories(), WaitForAccepted()));
+
+        await replica.ApproveAsync(Tenants.A, _project);
+
+        await Replica.UntilAsync(() => _project.State == ProjectStates.InProduction, "the project in production");
+        _platform.Count("GET /api/content/categories").ShouldBe(0);
+    }
+
+    [Fact]
     public async Task TheLeastLoadedPersonOnShiftIsAssignedAfterTheManagersDelay()
     {
         var replica = await ReplicaAsync();
