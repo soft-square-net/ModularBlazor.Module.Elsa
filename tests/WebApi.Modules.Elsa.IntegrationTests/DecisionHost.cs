@@ -31,6 +31,7 @@ internal static class DecisionHost
         host.AddSingleton(TimeProvider.System);
         host.AddScoped<DecisionStore>();
         host.AddScoped<RunBindingStore>();
+        host.AddScoped<soft.square.net.WebApi.Modules.Elsa.Infrastructure.Grants.RunGrantStore>();
         host.AddScoped<ProviderStore>();
         host.AddScoped<soft.square.net.WebApi.Modules.Elsa.Infrastructure.Problems.ProblemStore>();
         return host;
@@ -113,8 +114,27 @@ internal sealed class FakeGrants : IGrantStore
     public Task<int> EndAsync(string userId, string source, DateTimeOffset at, CancellationToken ct = default) =>
         throw new NotSupportedException();
 
-    public Task ReplaceSourceAsync(string source, IReadOnlyCollection<NewGrant> grants, CancellationToken ct = default) =>
-        throw new NotSupportedException();
+    private readonly Lock _writing = new();
+    private int _replacements;
+
+    /// <summary>How often a source was replaced.</summary>
+    public int Replacements => _replacements;
+
+    public Task ReplaceSourceAsync(string source, IReadOnlyCollection<NewGrant> grants, CancellationToken ct = default)
+    {
+        lock (_writing)
+        {
+            var kept = _grants.Where(g => g.Source != source).ToList();
+            _grants.Clear();
+            foreach (var grant in kept) _grants.Add(grant);
+            foreach (var grant in grants)
+                _grants.Add(new AccessGrant(Guid.NewGuid(), Tenants.A, grant.UserId, grant.Permission, grant.Scope,
+                    grant.ValidFrom, grant.ValidTo, source, DateTimeOffset.UtcNow, null));
+            _replacements++;
+        }
+
+        return Task.CompletedTask;
+    }
 }
 
 /// <summary>The record's module, which says who may see which run.</summary>

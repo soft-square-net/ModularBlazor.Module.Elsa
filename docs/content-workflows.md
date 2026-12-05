@@ -273,6 +273,47 @@ hand-over the new reviewer. A workflow's author places the question and sets its
   than the end of the whole post when the run was started with one.
 - If Elsa is down, nothing changes in Content. A restarted engine continues where it stopped.
 
+## Grant permission
+
+**Grant permission** (`SoftSquare.Newsroom.RunGrantPermission`) gives one permission on the run's own work to a person
+while they work on it. It belongs to a run workflow: in any other it fails.
+
+| Input | |
+|---|---|
+| `Permission` | The permission's name, written in the activity (it cannot be computed). |
+| `UserId` | Who gets it. Empty: the step's assignee (a content run: the content's; a post run: the post's). |
+
+It records the step and goes straight on (`Done`). The grant lasts only while the run does, so put steps that wait after
+it: a workflow that ends right after it leaves nothing granted.
+
+- **What may be granted.** The permissions the Elsa module setting `Elsa:Grants:Permissions` lists, separated by commas;
+  default `content.richtext.basic,content.richtext.full`. A platform permission, `access.grants.manage`, `workflow.*`,
+  `impersonation.*`, `*` and a permission that is blocked while acting are never granted, listed or not. Publishing
+  checks the name against the setting; the run also checks that an installed module declares it.
+- **Who may place it.** Writing or publishing a workflow with this step takes `workflow.design` **and**
+  `access.grants.manage`, both for the whole tenant; anyone else gets `403`. Someone without them can still retract or
+  delete it. A [press's author](#what-a-presss-author-may-use) cannot use it, and a workflow with it cannot be used as an
+  activity of another. Starting a published one takes no more than starting any run.
+- **Where.** Only on the run's work: the scope `content:{id}` for a content run; for a post run `post:{id}` and
+  `content:{id}` of each content attached to it that is not archived. Never the press's, a category's or a unit's scope,
+  which would reach other posts. These scopes open the one item; they add nothing to lists.
+- **Following the assignee.** After a reassignment the former assignee's grant ends and the new one gets it. A named
+  user keeps it whoever is assigned.
+- **How long.** Until the scheduled end of the shift the holder is checked in to, in the work's unit (with no grace for
+  checking out). Checking out ends it. With no such shift nothing is
+  granted until they check in, and the run goes on. The same person's next shift does not renew it; only a reassignment
+  grants again.
+- **The end of the run.** Finished, cancelled (a killed project) or faulted: revoked at once. A faulted run that is run
+  again gets it back.
+
+Grants are kept in the platform's grant store under the source `workflow:{instanceId}`, which the run alone replaces: an
+administrator's own grants are never touched. Events from Content and Shifts bring them up to date at once, and the
+timer sweep (`Elsa:Newsroom:TimerSweepInterval`) catches a lost one; each grant also carries its shift's end as its
+expiry. The platform caches rights, so a change can take a moment to be felt.
+
+Changing the setting applies to running workflows at their next update. **Upgrade Content first**: an earlier Content
+does not check the `post:` and `content:` scopes, so the grants would open nothing.
+
 ## Workflows chosen in NewsRoom
 
 Since NewsRoom's post workflows, the moderator who approves a post chooses its workflow. NewsRoom stores the definition,

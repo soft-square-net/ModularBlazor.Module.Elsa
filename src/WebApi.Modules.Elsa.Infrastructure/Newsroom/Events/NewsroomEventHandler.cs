@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using soft.square.net.WebApi.Contracts.Messaging;
+using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Grants;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Newsroom.Platform;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Newsroom.Runtime;
 
@@ -36,8 +37,11 @@ internal sealed class NewsroomEventHandler(IElsaRunner engine) : IIntegrationEve
                 return true;
             }
 
-            foreach (var subject in Subjects.Of(envelope))
+            var subjects = Subjects.Of(envelope);
+            foreach (var subject in subjects)
                 await workflows.SignalAsync(subject, token);
+            // After the workflows moved: a reassignment, a check-out or a shift's end changes who holds a grant.
+            await services.GetRequiredService<RunGrants>().OnSubjectsAsync(subjects, token);
             return true;
         }, ct);
 }

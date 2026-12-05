@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore.Design;
 using soft.square.net.WebApi.Contracts.Tenancy;
 using soft.square.net.WebApi.Data;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Decisions;
+using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Grants;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Problems;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Providers;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Runs;
@@ -32,6 +33,17 @@ public sealed class WorkflowEventsDbContext(DbContextOptions<WorkflowEventsDbCon
             run.Property(r => r.PressId).HasMaxLength(128).IsRequired();
             run.Property(r => r.DefinitionId).HasMaxLength(128).IsRequired();
             run.HasIndex(r => r.ProjectId);
+        });
+        modelBuilder.Entity<RunGrantRow>(grant =>
+        {
+            grant.ToTable("workflow_grants");
+            grant.HasKey(g => g.Id);
+            grant.Property(g => g.Id).HasMaxLength(32).ValueGeneratedNever();
+            grant.Property(g => g.InstanceId).HasMaxLength(128).IsRequired();
+            grant.Property(g => g.Permission).HasMaxLength(200).IsRequired();
+            grant.Property(g => g.UserId).HasMaxLength(128);
+            grant.Property(g => g.HolderId).HasMaxLength(128);
+            grant.HasIndex(g => g.InstanceId);
         });
         modelBuilder.Entity<DecisionViewRow>(view =>
         {

@@ -15,6 +15,7 @@ using Elsa.Tenants.Extensions;
 using Elsa.Workflows.Runtime.Distributed.Extensions;
 using Medallion.Threading.Postgres;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Decisions;
+using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Grants;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Newsroom;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Newsroom.DryRun;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Newsroom.Runtime;
@@ -84,6 +85,8 @@ internal sealed class ElsaEngine : IElsaRunner, IAsyncDisposable
         if (database is null) SharedWorkflowGuard.Protect(services);
         // After it, so that it wraps it: the rules of business domains hold in every database.
         DomainGuard.Protect(services);
+        // Outermost: who may write a workflow that grants permissions.
+        GrantGuard.Protect(services);
         services.AddNewsroom(host);
         services.AddSingleton<ShippedWorkflowCatalog>();
         services.AddScoped<ShippedWorkflowImporter>();
@@ -217,6 +220,7 @@ internal sealed class ElsaEngine : IElsaRunner, IAsyncDisposable
         app.UseRouting();
         app.Use(next => context => SharedWorkflowGuard.AnswerRefusalsAsync(context, next));
         app.Use(next => context => DomainGuard.AnswerRefusalsAsync(context, next));
+        app.Use(next => context => GrantGuard.AnswerRefusalsAsync(context, next));
         app.UseMiddleware<ElsaViewerGate>(); // a run viewer's token reads, whatever its user may do
         app.UseAuthorization();
         if (pressFilter) app.UseMiddleware<ElsaPressFilter>(); // refuses by default, by the route that would run

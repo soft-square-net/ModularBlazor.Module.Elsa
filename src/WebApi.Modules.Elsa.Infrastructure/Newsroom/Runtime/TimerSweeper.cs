@@ -9,6 +9,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using soft.square.net.WebApi.Contracts.Tenancy;
+using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Grants;
 
 namespace soft.square.net.WebApi.Modules.Elsa.Infrastructure.Newsroom.Runtime;
 
@@ -76,6 +77,11 @@ internal sealed class TimerSweeperService(
                         await engine.RunInTenantAsync(tenant.Id,
                             (services, ct) => ((OverdueTimers)services.GetService(typeof(OverdueTimers))!).ResumeAsync(ct),
                             stoppingToken);
+                        await engine.RunInTenantAsync(tenant.Id, async (services, ct) =>
+                        {
+                            await ((RunGrants)services.GetService(typeof(RunGrants))!).SweepAsync(ct);
+                            return true;
+                        }, stoppingToken);
                     }
                     catch (Exception exception) when (exception is not OperationCanceledException)
                     {

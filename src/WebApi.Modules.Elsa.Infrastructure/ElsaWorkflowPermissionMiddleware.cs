@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
+using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Grants;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Press;
 using soft.square.net.WebApi.Contracts.Runs;
 using soft.square.net.WebApi.Contracts.Security;
@@ -34,6 +35,8 @@ internal sealed class ElsaWorkflowPermissionMiddleware(RequestDelegate next, ICo
             return;
         }
 
+        // Whether this caller may write a workflow that grants permissions, for the check on the definition store.
+        await GrantGuard.NoteAsync(context, access);
         await next(context);
     }
 

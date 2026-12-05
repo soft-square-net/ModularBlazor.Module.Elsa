@@ -6,6 +6,7 @@ using soft.square.net.WebApi.Contracts;
 using soft.square.net.WebApi.Contracts.Decisions;
 using soft.square.net.WebApi.Contracts.Messaging;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Decisions;
+using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Grants;
 using soft.square.net.WebApi.Contracts.Tenancy;
 using soft.square.net.WebApi.Contracts.Workflows;
 using soft.square.net.WebApi.Data;
@@ -83,6 +84,9 @@ public sealed class ElsaModule : IRuntimeModule, IModulePipeline
             [ProviderSettings.PollSetting] = "00:00:30", // how often the provider catalog is read again
             [ProviderActivity.RetrySetting] = "00:00:30", // a provider's step that cannot go on tries again
             [ProviderActivity.RecheckSetting] = "00:05:00", // a wait for a signal looks again at least this often
+            // The permissions a workflow's "Grant permission" step may grant. Never platform, grant-management,
+            // workflow or impersonation permissions, whatever is listed.
+            [GrantPolicy.Setting] = GrantPolicy.Default,
             ["Elsa:Decisions:SweepInterval"] = "00:00:30", // answers not yet heard, and questions nobody waits for
             ["Elsa:Decisions:RetryAfter"] = "00:00:10",
             ["Elsa:Decisions:Grace"] = "00:05:00",
@@ -128,6 +132,7 @@ public sealed class ElsaModule : IRuntimeModule, IModulePipeline
         services.AddScoped<DecisionStore>();
         services.AddScoped<DecisionService>();
         services.AddScoped<RunBindingStore>();
+        services.AddScoped<RunGrantStore>();
         services.AddScoped<ProviderStore>();
         services.AddHostedService<ProviderSyncService>();
         services.AddSingleton<IElsaStudio>(provider =>
