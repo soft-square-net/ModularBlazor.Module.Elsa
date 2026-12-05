@@ -1,6 +1,7 @@
 using Elsa.Extensions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Grants;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Runs;
 
 namespace soft.square.net.WebApi.Modules.Elsa.Infrastructure.Decisions;
@@ -19,6 +20,11 @@ internal static class DecisionServices
         services.AddNotificationHandler<CancelAskedTasks>();
         services.AddNotificationHandler<CancelTasksOfEndedRuns>();
         services.AddNotificationHandler<ValidateAskUser>();
+        services.TryAddSingleton<IRunGrantHost>(_ => new HostRunGrants(module));
+        services.TryAddSingleton<GrantPolicy>();
+        services.TryAddScoped<RunGrants>();
+        services.AddNotificationHandler<RevokeGrantsOfEndedRuns>();
+        services.AddNotificationHandler<ValidateGrantPermission>();
         return services;
     }
 }

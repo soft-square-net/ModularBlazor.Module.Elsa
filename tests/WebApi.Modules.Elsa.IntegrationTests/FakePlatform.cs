@@ -58,6 +58,9 @@ internal sealed class FakeShift
     public required Guid UnitId { get; init; }
     public List<RotaMember> Rota { get; init; } = [];
     public bool Ended { get; set; }
+
+    /// <summary>When it ends; null for hours from whenever it is read.</summary>
+    public DateTimeOffset? EndsAt { get; init; }
 }
 
 /// <summary>The other modules, as far as the workflows ask them. One per test; each tenant sees the same data.</summary>
@@ -78,6 +81,7 @@ internal sealed class FakePlatform : HttpMessageHandler
     /// <summary>The shift that <see cref="Rota"/> and <see cref="ShiftUnit"/> set up has id 1; these come after it.</summary>
     public List<FakeShift> Shifts { get; } = [];
     public bool FirstShiftEnded { get; set; }
+    public DateTimeOffset? FirstShiftEndsAt { get; set; }
 
     /// <summary>The definition NewsRoom binds to the project's post kind; null when nothing is bound.</summary>
     public string? PostBinding { get; set; } = "project-workflow";
@@ -345,9 +349,9 @@ internal sealed class FakePlatform : HttpMessageHandler
     }
 
     private IEnumerable<ShiftSnapshot> AllShifts() =>
-        new[] { new FakeShift { Id = 1, UnitId = ShiftUnit, Rota = Rota, Ended = FirstShiftEnded } }.Concat(Shifts)
+        new[] { new FakeShift { Id = 1, UnitId = ShiftUnit, Rota = Rota, Ended = FirstShiftEnded, EndsAt = FirstShiftEndsAt } }.Concat(Shifts)
             .Select(x => new ShiftSnapshot(x.Id, x.UnitId, DateTimeOffset.UtcNow.AddHours(-1),
-                DateTimeOffset.UtcNow.AddHours(7), Published: true, Running: !x.Ended, x.Ended, x.Rota.ToArray()));
+                x.EndsAt ?? DateTimeOffset.UtcNow.AddHours(7), Published: true, Running: !x.Ended, x.Ended, x.Rota.ToArray()));
 
     // Content's rules for a run's commands, in short.
     private HttpResponseMessage Command(FakePost post, WorkflowCommandBody command)

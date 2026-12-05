@@ -199,6 +199,9 @@ Their type names in a definition are `SoftSquare.Newsroom.<name>`.
   activities above keep that mark themselves. **Elsa's own activities that wait (a delay, an event) do not**: test every
   loop of an authored definition that passes through one, twice.
 
+A run workflow can also give a permission on its work for as long as it is worked on:
+[Grant permission](../docs/content-workflows.md#grant-permission).
+
 ### Publishing and the desk
 
 - **A schedule taken back is the desk's.** Content shows an unscheduled post as plain "Approved". `DeskReview` and
@@ -267,6 +270,7 @@ post's kind there. The answer has the definition, its steps in order (`activityI
 | `Elsa:Newsroom:RetryDelay` (after a conflict, or a module that did not answer) | `00:00:30` |
 | `Elsa:Newsroom:TimerSweepInterval` | `00:01:00` |
 | `Elsa:Newsroom:TimerSweepGrace` (how overdue a timer is before the sweep takes it) | `00:00:30` |
+| `Elsa:Grants:Permissions` (what [Grant permission](../docs/content-workflows.md#grant-permission) may grant) | `content.richtext.basic,content.richtext.full` |
 
 `Elsa:PollInterval` and `Elsa:HandoverLookback` no longer exist: the coordinator that read them is gone (see
 [Upgrading from the coordinator](#upgrading-from-the-coordinator)). `Elsa:Newsroom:ProjectWorkflow` no longer exists: bind post kinds in NewsRoom instead. Workflows that an earlier version
