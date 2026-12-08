@@ -84,6 +84,9 @@ internal sealed class RecordingMessenger : ILiveMessenger
 
     public Task ToUnitAsync(string tenantId, string unitPath, string type, JsonElement payload, CancellationToken ct) =>
         ToUserAsync(tenantId, unitPath, type, payload, ct);
+
+    public Task ToTopicAsync(string tenantId, string topic, string type, JsonElement? payload, CancellationToken ct) =>
+        ToUserAsync(tenantId, topic, type, payload ?? default, ct);
 }
 
 internal sealed class Tenants : ITenantDirectory

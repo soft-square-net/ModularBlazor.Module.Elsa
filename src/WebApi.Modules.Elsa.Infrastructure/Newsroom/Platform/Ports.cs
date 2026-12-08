@@ -212,4 +212,7 @@ public interface ILiveMessenger
 
     /// <summary>To the unit at the end of the path and each of its ancestors.</summary>
     Task ToUnitAsync(string tenantId, string unitPath, string type, JsonElement payload, CancellationToken ct);
+
+    /// <summary>To a module's topic (<c>{module}:{kind}:{key}</c>), with no data unless <paramref name="payload"/> has some.</summary>
+    Task ToTopicAsync(string tenantId, string topic, string type, JsonElement? payload, CancellationToken ct);
 }

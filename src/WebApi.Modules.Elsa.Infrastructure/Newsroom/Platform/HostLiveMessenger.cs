@@ -18,6 +18,9 @@ internal sealed class HostLiveMessenger(IServiceProvider module, ILogger<HostLiv
     public Task ToUnitAsync(string tenantId, string unitPath, string type, JsonElement payload, CancellationToken ct) =>
         SendAsync(tenantId, notifier => notifier.PublishToUnitAsync(unitPath, type, payload, null, ct));
 
+    public Task ToTopicAsync(string tenantId, string topic, string type, JsonElement? payload, CancellationToken ct) =>
+        SendAsync(tenantId, notifier => notifier.PublishAsync(topic, type, payload, null, ct));
+
     private async Task SendAsync(string tenantId, Func<ILiveNotifier, Task> send)
     {
         try

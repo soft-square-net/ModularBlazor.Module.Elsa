@@ -26,6 +26,9 @@ internal static class ProviderServices
         services.AddScoped<RecordApproversClient>();
         services.AddScoped<ProviderSync>();
         services.AddNotificationHandler<ValidateProviderSteps>();
+        // A run of a Content post tells the post's studio, live, that it moved.
+        services.TryAddSingleton<RecordTopics>();
+        services.AddNotificationHandler<NudgeRecordOfSavedRuns>();
         return services;
     }
 }
