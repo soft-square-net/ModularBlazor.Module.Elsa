@@ -83,5 +83,19 @@
   "Draft": "مسودة",
   "There are no workflow providers for you to see.": "لا يوجد مزوّدو سير عمل يمكنك رؤيتهم.",
   "No workflow providers are listed.": "لا يوجد مزوّدو سير عمل مدرجون.",
-  "Domain": "المجال"
+  "Domain": "المجال",
+  "Pending decisions": "قرارات معلّقة",
+  "There are no pending decisions for you to see.": "لا توجد قرارات معلّقة يمكنك رؤيتها.",
+  "Overdue only": "المتأخرة فقط",
+  "No pending decisions.": "لا توجد قرارات معلّقة.",
+  "Question": "السؤال",
+  "Waits for": "ينتظر",
+  "Asked": "طُرح",
+  "Overdue": "متأخر",
+  "{0} decisions": "{0} قرار",
+  "A person": "شخص",
+  "A unit": "وحدة",
+  "Anyone with a right": "كل من يملك حقًا",
+  "The record's approvers": "معتمدو السجل",
+  "Nobody can answer it now": "لا يستطيع أحد الإجابة عنه الآن"
 }
