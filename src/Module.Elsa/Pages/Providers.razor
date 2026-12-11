@@ -1,0 +1,90 @@
+@page "/workflows/providers"
+@inject IHttpClientFactory Clients
+@inject IStringLocalizerFactory Texts
+
+@*
+  The workflow providers this deployment lists (GET /api/elsa/providers): the modules whose records business-domain
+  workflows act on, and what is wrong with the listing. Only whoever manages workflows for the whole tenant sees it.
+*@
+
+<PageHeader Title="@L["Workflow providers"]" />
+
+<div class="mud-container">
+  @if (_error is not null)
+  {
+    <p class="mud-typography mud-typography-body2" role="alert" dir="auto">@_error</p>
+  }
+
+  @if (_nothing)
+  {
+    <p class="mud-typography mud-typography-body1">@L["There are no workflow providers for you to see."]</p>
+  }
+  else if (_page is null)
+  {
+    <p class="mud-typography mud-typography-body2" role="status">@L["Loading…"]</p>
+  }
+  else
+  {
+    @foreach (var problem in _page.Problems)
+    {
+      <p class="mud-typography mud-typography-body2" role="alert"><bdi dir="ltr">@problem</bdi></p>
+    }
+    @if (_page.Items.Count == 0)
+    {
+      <p class="mud-typography mud-typography-body1">@L["No workflow providers are listed."]</p>
+    }
+    else
+    {
+      <div style="overflow-x: auto;">
+        <table class="mud-table-root" style="inline-size: 100%;">
+          <thead>
+            <tr>
+              <th>@L["Domain"]</th>
+              <th>@L["Module"]</th>
+              <th>@L["Version"]</th>
+            </tr>
+          </thead>
+          <tbody>
+            @foreach (var item in _page.Items)
+            {
+              <tr @key="item.Domain + item.Module">
+                <td><bdi dir="ltr">@item.Domain</bdi></td>
+                <td><bdi dir="ltr">@item.Module</bdi></td>
+                <td><bdi dir="ltr">@item.Version</bdi></td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    }
+  }
+</div>
+
+@code {
+  private IStringLocalizer? _l;
+  private IStringLocalizer L => _l ??= Texts.Create(typeof(ProblemTexts));
+
+  private ProviderPage? _page;
+  private bool _nothing;
+  private string? _error;
+
+  protected override async Task OnInitializedAsync()
+  {
+    try
+    {
+      using var response = await Clients.CreateClient(HttpClientNames.WebApi).GetAsync("api/elsa/providers");
+      if (response.StatusCode == HttpStatusCode.NotFound)
+      {
+        _nothing = true;
+        return;
+      }
+
+      response.EnsureSuccessStatusCode();
+      _page = await response.Content.ReadFromJsonAsync<ProviderPage>();
+    }
+    catch (HttpRequestException)
+    {
+      _error = L["The server could not be reached. Try again."];
+    }
+  }
+}

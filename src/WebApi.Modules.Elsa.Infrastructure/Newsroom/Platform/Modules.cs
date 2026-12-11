@@ -168,6 +168,10 @@ internal sealed class ShiftsModuleApi(PlatformApi api, TimeProvider clock)
         return shifts.Where(s => s.UnitId == unitId && s.Published && s.Running && !s.Ended).ToArray();
     }
 
+    /// <summary>One shift, or null when Shifts does not know it.</summary>
+    public Task<ShiftSnapshot?> ShiftAsync(int shiftId, CancellationToken ct) =>
+        api.FindAsync<ShiftSnapshot>($"/api/shifts/shifts/{shiftId}", ct);
+
     /// <summary>Whether that shift is over: checked out as a whole, ended by the clock, or gone.</summary>
     public async Task<bool> HasEndedAsync(int shiftId, CancellationToken ct) =>
         await api.FindAsync<ShiftSnapshot>($"/api/shifts/shifts/{shiftId}", ct) is not { Ended: false };

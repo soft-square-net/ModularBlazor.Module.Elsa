@@ -51,6 +51,19 @@ public sealed class RunBindingStore(WorkflowEventsDbContext db)
         await db.Set<RunBindingRow>().AsNoTracking().Where(r => instanceIds.Contains(r.InstanceId))
             .ToDictionaryAsync(r => r.InstanceId, r => r.PressId, ct);
 
+    /// <summary>
+    /// The newest post runs (a content's run is left out), optionally of one Section and of some presses only. One more
+    /// than <paramref name="take"/> may come back, so the caller can tell that there are more.
+    /// </summary>
+    public async Task<IReadOnlyList<RunBindingRow>> PostRunsAsync(Guid? sectionId, IReadOnlyCollection<string>? presses,
+        int take, CancellationToken ct)
+    {
+        var query = db.Set<RunBindingRow>().AsNoTracking().Where(r => r.ContentId == null);
+        if (sectionId is { } section) query = query.Where(r => r.SectionId == section);
+        if (presses is not null) query = query.Where(r => presses.Contains(r.PressId));
+        return await query.OrderByDescending(r => r.CreatedAt).ThenBy(r => r.InstanceId).Take(take).ToListAsync(ct);
+    }
+
     /// <summary>Adds the binding, or returns the one already stored for the instance: the first one stands.</summary>
     public async Task<RunBindingRow> AddAsync(RunBindingRow row, CancellationToken ct)
     {
