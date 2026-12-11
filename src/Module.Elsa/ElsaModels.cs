@@ -18,6 +18,13 @@ public sealed record ProviderItem(string Domain, string Module, string Version);
 
 public sealed record ProviderPage(IReadOnlyList<ProviderItem> Items, IReadOnlyList<string> Problems);
 
+/// <summary>An open decision task, as <c>GET api/elsa/decisions</c> says it: whom it waits for by kind only.</summary>
+public sealed record DecisionItem(
+    string Id, string RunId, string DefinitionId, IReadOnlyDictionary<string, string> Titles, string WaitsFor,
+    DateTimeOffset CreatedAt, DateTimeOffset? DueAt, bool Overdue);
+
+public sealed record DecisionPage(IReadOnlyList<DecisionItem> Items, int Total);
+
 /// <summary>A shift of Shifts' <c>GET api/shifts/shifts</c>: only what the run filter shows.</summary>
 public sealed record ShiftItem(int Id, Guid? UnitId, DateTimeOffset StartsAt, DateTimeOffset EndsAt, bool Published, bool Running, bool Ended);
 
@@ -40,6 +47,20 @@ public static class RunTexts
         "Killed" => "Killed",
         _ => "not known"
     };
+
+    public static string WaitsFor(string kind) => kind switch
+    {
+        "user" => "A person",
+        "unit" => "A unit",
+        "permission" => "Anyone with a right",
+        "approvers" => "The record's approvers",
+        _ => "Nobody can answer it now"
+    };
+
+    public static string Title(IReadOnlyDictionary<string, string> titles, string culture) =>
+        titles.TryGetValue(culture, out var own) ? own
+        : titles.TryGetValue("en", out var english) ? english
+        : titles.Values.FirstOrDefault() ?? "";
 
     public static string Status(string status) => status switch
     {

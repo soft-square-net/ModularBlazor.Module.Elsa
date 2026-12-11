@@ -11,6 +11,8 @@ using soft.square.net.ModularBlazor.Abstractions;
     Permissions = new[] { "workflow.view" })]
 [assembly: MenuLink("workflows-runs", "Workflow runs", "workflows/runs", Parent = "workflows", Icon = "play", Order = 2,
     Permissions = new[] { "workflow.view" })]
+[assembly: MenuLink("workflows-decisions", "Pending decisions", "workflows/decisions", Parent = "workflows", Icon = "circle-help",
+    Order = 3, Permissions = new[] { "workflow.run" })]
 [assembly: MenuLink("workflows-providers", "Workflow providers", "workflows/providers", Parent = "workflows", Icon = "plug",
     Order = 4, Permissions = new[] { "workflow.run" })]
 

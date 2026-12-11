@@ -9,6 +9,7 @@ route lets the caller see; a caller with no right gets 404 and the page says the
 |---|---|---|---|
 | Workflows | `/workflows` | `workflow.view` | `GET /api/elsa/definitions` |
 | Workflow runs | `/workflows/runs` | `workflow.view` | `GET /api/elsa/runs` |
+| Pending decisions | `/workflows/decisions` | `workflow.run`, whole tenant | `GET /api/elsa/decisions` |
 | Workflow problems | `/workflow-problems` | `workflow.run` | `GET /api/elsa/problems` |
 | Workflow providers | `/workflows/providers` | `workflow.run`, whole tenant | `GET /api/elsa/providers` |
 
@@ -40,3 +41,12 @@ read after that cut; `truncated` says there were more. Narrow the filters to rea
 
 The listed, active providers of each business domain (see [Workflow providers](provider-workflows.md)) and the problems
 the module logs about the listing. For whoever holds `workflow.run` for the whole tenant.
+
+## Pending decisions
+
+The open questions of Ask-user steps: the question's title, the workflow, when it was asked, when it is due (overdue
+ones are marked, and can be filtered), and **whom it waits for by kind only**: a person, a unit, anyone with a right, a
+record's approvers, or nobody. It names no person, unit or approver and shows no answer. Answering stays with the
+assignee (`decisions/{id}`, "My work"). Only whoever holds `workflow.run` for the whole tenant sees it; the rest get 404.
+`GET /api/elsa/decisions?overdue=&skip=&take=` answers `{ items, total }`, open ones first by due time (those with no due
+time last), `take` at most 100.

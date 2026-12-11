@@ -1,0 +1,140 @@
+@page "/workflows/decisions"
+@inject IHttpClientFactory Clients
+@inject IStringLocalizerFactory Texts
+
+@*
+  The open questions of the tenant's workflows (GET /api/elsa/decisions): what is asked, of which run, whom it waits for
+  by kind (never who), and when it is due. For whoever manages workflows for the whole tenant. Answering stays with the
+  person it is asked of, in "My work".
+*@
+
+<PageHeader Title="@L["Pending decisions"]" />
+
+<div class="mud-container">
+  @if (_error is not null)
+  {
+    <p class="mud-typography mud-typography-body2" role="alert" dir="auto">@_error</p>
+  }
+
+  @if (_nothing)
+  {
+    <p class="mud-typography mud-typography-body1">@L["There are no pending decisions for you to see."]</p>
+  }
+  else
+  {
+    <p>
+      <label>
+        <input type="checkbox" checked="@_overdue" @onchange="OverdueChangedAsync" disabled="@_busy" />
+        @L["Overdue only"]
+      </label>
+    </p>
+    @if (_page is null)
+    {
+      <p class="mud-typography mud-typography-body2" role="status">@L["Loading…"]</p>
+    }
+    else if (_page.Items.Count == 0)
+    {
+      <p class="mud-typography mud-typography-body1">@L["No pending decisions."]</p>
+    }
+    else
+    {
+      <div style="overflow-x: auto;">
+        <table class="mud-table-root" style="inline-size: 100%;">
+          <thead>
+            <tr>
+              <th>@L["Question"]</th>
+              <th>@L["Waits for"]</th>
+              <th>@L["Workflow"]</th>
+              <th>@L["Asked"]</th>
+              <th>@L["Due"]</th>
+            </tr>
+          </thead>
+          <tbody>
+            @foreach (var item in _page.Items)
+            {
+              <tr @key="item.Id">
+                <td><bdi>@RunTexts.Title(item.Titles, CultureInfo.CurrentUICulture.TwoLetterISOLanguageName)</bdi></td>
+                <td>@L[RunTexts.WaitsFor(item.WaitsFor)]</td>
+                <td><bdi dir="ltr">@item.DefinitionId</bdi></td>
+                <td>@item.CreatedAt.ToLocalTime().ToString("g", CultureInfo.CurrentCulture)</td>
+                <td>
+                  @(item.DueAt is { } due ? due.ToLocalTime().ToString("g", CultureInfo.CurrentCulture) : "–")
+                  @if (item.Overdue)
+                  {
+                    <strong> · @L["Overdue"]</strong>
+                  }
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+      <p class="mud-typography mud-typography-body2">
+        @L["{0} decisions", _page.Total]
+        <button type="button" class="mud-button-root mud-button-outlined mud-button-small" disabled="@(_busy || _skip == 0)" @onclick="PreviousAsync">@L["Previous"]</button>
+        <button type="button" class="mud-button-root mud-button-outlined mud-button-small" disabled="@(_busy || _skip + PageSize >= _page.Total)" @onclick="NextAsync">@L["Next"]</button>
+      </p>
+    }
+  }
+</div>
+
+@code {
+  private const int PageSize = 25;
+
+  private IStringLocalizer? _l;
+  private IStringLocalizer L => _l ??= Texts.Create(typeof(ProblemTexts));
+
+  private DecisionPage? _page;
+  private bool _overdue, _busy, _nothing;
+  private int _skip;
+  private string? _error;
+
+  protected override Task OnInitializedAsync() => LoadAsync();
+
+  private Task OverdueChangedAsync(ChangeEventArgs e)
+  {
+    _overdue = e.Value is true;
+    _skip = 0;
+    return LoadAsync();
+  }
+
+  private Task PreviousAsync()
+  {
+    _skip = Math.Max(0, _skip - PageSize);
+    return LoadAsync();
+  }
+
+  private Task NextAsync()
+  {
+    _skip += PageSize;
+    return LoadAsync();
+  }
+
+  private async Task LoadAsync()
+  {
+    _busy = true;
+    _error = null;
+    try
+    {
+      using var response = await Clients.CreateClient(HttpClientNames.WebApi)
+        .GetAsync($"api/elsa/decisions?overdue={(_overdue ? "true" : "false")}&skip={_skip}&take={PageSize}");
+      if (response.StatusCode == HttpStatusCode.NotFound)
+      {
+        _nothing = true;
+        return;
+      }
+
+      response.EnsureSuccessStatusCode();
+      _nothing = false;
+      _page = await response.Content.ReadFromJsonAsync<DecisionPage>();
+    }
+    catch (HttpRequestException)
+    {
+      _error = L["The server could not be reached. Try again."];
+    }
+    finally
+    {
+      _busy = false;
+    }
+  }
+}

@@ -298,6 +298,22 @@ public sealed class DecisionStore(WorkflowEventsDbContext db, IIntegrationEvents
             .Take(take)
             .ToListAsync(ct);
 
+    /// <summary>
+    /// The open questions, those past their due time first when <paramref name="overdueOnly"/> is off too: due ones by
+    /// due time, then the ones with no due time by age. With <paramref name="overdueOnly"/> only those due before
+    /// <paramref name="now"/>.
+    /// </summary>
+    public async Task<(IReadOnlyList<DecisionTaskRow> Rows, int Total)> OpenPageAsync(bool overdueOnly,
+        DateTimeOffset now, int skip, int take, CancellationToken ct)
+    {
+        var open = db.Set<DecisionTaskRow>().AsNoTracking().Where(t => t.State == DecisionTaskState.Open);
+        if (overdueOnly) open = open.Where(t => t.DueAt != null && t.DueAt < now);
+        var total = await open.CountAsync(ct);
+        var rows = await open.OrderBy(t => t.DueAt == null).ThenBy(t => t.DueAt).ThenBy(t => t.CreatedAt)
+            .ThenBy(t => t.Id).Skip(skip).Take(take).ToListAsync(ct);
+        return (rows, total);
+    }
+
     private static WorkItemSnapshot Snapshot(DecisionTaskRow row, DecisionQuestion question)
     {
         var snapshot = Plain(row, question);
