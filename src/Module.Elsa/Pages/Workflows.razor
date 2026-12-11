@@ -1,0 +1,96 @@
+@page "/workflows"
+@inject IHttpClientFactory Clients
+@inject IStringLocalizerFactory Texts
+
+@*
+  The workflows of the tenant the caller may see (GET /api/elsa/definitions): each one's latest version, its press, and
+  whether it is published. Where this deployment serves Elsa Studio, a holder of the design right is offered it.
+*@
+
+<PageHeader Title="@L["Workflows"]" />
+
+<div class="mud-container">
+  @if (_error is not null)
+  {
+    <p class="mud-typography mud-typography-body2" role="alert" dir="auto">@_error</p>
+  }
+
+  @if (_nothing)
+  {
+    <p class="mud-typography mud-typography-body1">@L["There are no workflows for you to see."]</p>
+  }
+  else if (_page is null)
+  {
+    <p class="mud-typography mud-typography-body2" role="status">@L["Loading…"]</p>
+  }
+  else
+  {
+    @if (_page.StudioServed)
+    {
+      <p>
+        <a class="mud-button-root mud-button-filled mud-button-primary" href="studio/elsa/" target="_blank" rel="noopener">@L["Open Elsa Studio"]</a>
+      </p>
+    }
+    @if (_page.Items.Count == 0)
+    {
+      <p class="mud-typography mud-typography-body1">@L["No workflows."]</p>
+    }
+    else
+    {
+      <div style="overflow-x: auto;">
+        <table class="mud-table-root" style="inline-size: 100%;">
+          <thead>
+            <tr>
+              <th>@L["Workflow"]</th>
+              <th>@L["Press"]</th>
+              <th>@L["Version"]</th>
+              <th>@L["Status"]</th>
+              <th>@L["Changed"]</th>
+            </tr>
+          </thead>
+          <tbody>
+            @foreach (var item in _page.Items)
+            {
+              <tr @key="item.DefinitionId">
+                <td><bdi>@item.Name</bdi>@if (item.Shipped) { <text> · @L["Default"]</text> }</td>
+                <td><bdi dir="ltr">@item.Press</bdi></td>
+                <td><bdi dir="ltr">@item.Version</bdi></td>
+                <td>@(item.Published ? L["Published"] : L["Draft"])</td>
+                <td>@item.CreatedAt.ToLocalTime().ToString("g", CultureInfo.CurrentCulture)</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    }
+  }
+</div>
+
+@code {
+  private IStringLocalizer? _l;
+  private IStringLocalizer L => _l ??= Texts.Create(typeof(ProblemTexts));
+
+  private DefinitionPage? _page;
+  private bool _nothing;
+  private string? _error;
+
+  protected override async Task OnInitializedAsync()
+  {
+    try
+    {
+      using var response = await Clients.CreateClient(HttpClientNames.WebApi).GetAsync("api/elsa/definitions");
+      if (response.StatusCode == HttpStatusCode.NotFound)
+      {
+        _nothing = true;
+        return;
+      }
+
+      response.EnsureSuccessStatusCode();
+      _page = await response.Content.ReadFromJsonAsync<DefinitionPage>();
+    }
+    catch (HttpRequestException)
+    {
+      _error = L["The server could not be reached. Try again."];
+    }
+  }
+}

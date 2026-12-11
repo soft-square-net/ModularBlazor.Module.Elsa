@@ -1,0 +1,210 @@
+@page "/workflows/runs"
+@inject IHttpClientFactory Clients
+@inject IStringLocalizerFactory Texts
+
+@*
+  The tenant's post runs (GET /api/elsa/runs), filtered by the post's state in NewsRoom, the run's status and a shift
+  that is running now (the runs of the posts of that shift's unit). The API shows each person only the presses their
+  workflow.view right covers, and answers 404 to everyone else.
+*@
+
+<PageHeader Title="@L["Workflow runs"]" />
+
+<div class="mud-container">
+  @if (_error is not null)
+  {
+    <p class="mud-typography mud-typography-body2" role="alert" dir="auto">@_error</p>
+  }
+
+  @if (_nothing)
+  {
+    <p class="mud-typography mud-typography-body1">@L["There are no workflow runs for you to see."]</p>
+  }
+  else
+  {
+    <form class="mud-paper mud-elevation-1" style="padding: 1rem; margin-block-end: 1rem; display: flex; flex-wrap: wrap; gap: 1rem; align-items: end;"
+          @onsubmit="ApplyAsync" @onsubmit:preventDefault>
+      <label>
+        <span class="mud-typography mud-typography-caption">@L["Post state"]</span><br />
+        <select class="mud-input-root" @bind="_state">
+          <option value="">@L["Any state"]</option>
+          @foreach (var state in RunTexts.States)
+          {
+            <option value="@state">@L[RunTexts.State(state)]</option>
+          }
+        </select>
+      </label>
+      <label>
+        <span class="mud-typography mud-typography-caption">@L["Run status"]</span><br />
+        <select class="mud-input-root" @bind="_status">
+          <option value="">@L["Any status"]</option>
+          @foreach (var status in RunTexts.Statuses)
+          {
+            <option value="@status">@L[RunTexts.Status(status)]</option>
+          }
+        </select>
+      </label>
+      @if (_shifts.Count > 0)
+      {
+        <label>
+          <span class="mud-typography mud-typography-caption">@L["Shift running now"]</span><br />
+          <select class="mud-input-root" @bind="_shift">
+            <option value="">@L["Any shift"]</option>
+            @foreach (var shift in _shifts)
+            {
+              <option value="@shift.Id">@L["Shift {0}", shift.Id] (@shift.StartsAt.ToLocalTime().ToString("g", CultureInfo.CurrentCulture) – @shift.EndsAt.ToLocalTime().ToString("g", CultureInfo.CurrentCulture))</option>
+            }
+          </select>
+        </label>
+      }
+      <button type="submit" class="mud-button-root mud-button-filled mud-button-primary" disabled="@_busy">@L["Apply"]</button>
+    </form>
+
+    @if (_page is null)
+    {
+      <p class="mud-typography mud-typography-body2" role="status">@L["Loading…"]</p>
+    }
+    else
+    {
+      @if (!_page.StatesKnown)
+      {
+        <p class="mud-typography mud-typography-body2" role="alert">@L["The states of some posts could not be read, so they are not shown."]</p>
+      }
+      @if (_page.Truncated)
+      {
+        <p class="mud-typography mud-typography-body2" role="status">@L["Only the newest runs are looked at. Narrow the filters to reach older ones."]</p>
+      }
+      @if (_page.Items.Count == 0)
+      {
+        <p class="mud-typography mud-typography-body1">@L["No runs match."]</p>
+      }
+      else
+      {
+        <div style="overflow-x: auto;">
+          <table class="mud-table-root" style="inline-size: 100%;">
+            <thead>
+              <tr>
+                <th>@L["Post"]</th>
+                <th>@L["Post state"]</th>
+                <th>@L["Run status"]</th>
+                <th>@L["Workflow"]</th>
+                <th>@L["Press"]</th>
+                <th>@L["Started"]</th>
+                <th>@L["Due"]</th>
+              </tr>
+            </thead>
+            <tbody>
+              @foreach (var run in _page.Items)
+              {
+                <tr @key="run.RunId">
+                  <td><bdi dir="ltr">#@run.PostId</bdi></td>
+                  <td>@L[RunTexts.State(run.State)]</td>
+                  <td>@L[RunTexts.Status(run.Status)]</td>
+                  <td><bdi dir="ltr">@run.DefinitionId</bdi></td>
+                  <td><bdi dir="ltr">@run.PressId</bdi></td>
+                  <td>@run.StartedAt.ToLocalTime().ToString("g", CultureInfo.CurrentCulture)</td>
+                  <td>@(run.EndsAt is { } due ? due.ToLocalTime().ToString("g", CultureInfo.CurrentCulture) : "–")</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+        <p class="mud-typography mud-typography-body2">
+          @L["{0} runs", _page.Total]
+          <button type="button" class="mud-button-root mud-button-outlined mud-button-small" disabled="@(_busy || _skip == 0)" @onclick="PreviousAsync">@L["Previous"]</button>
+          <button type="button" class="mud-button-root mud-button-outlined mud-button-small" disabled="@(_busy || _skip + PageSize >= _page.Total)" @onclick="NextAsync">@L["Next"]</button>
+        </p>
+      }
+    }
+  }
+</div>
+
+@code {
+  private const int PageSize = 25;
+
+  private IStringLocalizer? _l;
+  private IStringLocalizer L => _l ??= Texts.Create(typeof(ProblemTexts));
+
+  private RunPage? _page;
+  private IReadOnlyList<ShiftItem> _shifts = [];
+  private string _state = "", _status = "", _shift = "";
+  private int _skip;
+  private bool _busy, _nothing;
+  private string? _error;
+
+  private HttpClient Api => Clients.CreateClient(HttpClientNames.WebApi);
+
+  protected override async Task OnInitializedAsync()
+  {
+    await LoadShiftsAsync();
+    await LoadAsync();
+  }
+
+  private Task ApplyAsync()
+  {
+    _skip = 0;
+    return LoadAsync();
+  }
+
+  private Task PreviousAsync()
+  {
+    _skip = Math.Max(0, _skip - PageSize);
+    return LoadAsync();
+  }
+
+  private Task NextAsync()
+  {
+    _skip += PageSize;
+    return LoadAsync();
+  }
+
+  /// <summary>The shifts running now. Where Shifts is not there, or refuses, the shift filter is left out.</summary>
+  private async Task LoadShiftsAsync()
+  {
+    try
+    {
+      var now = DateTimeOffset.UtcNow;
+      var from = Uri.EscapeDataString(now.AddDays(-2).ToString("O"));
+      var to = Uri.EscapeDataString(now.AddDays(1).ToString("O"));
+      using var response = await Api.GetAsync($"api/shifts/shifts?from={from}&to={to}");
+      if (!response.IsSuccessStatusCode) return;
+      _shifts = [.. (await response.Content.ReadFromJsonAsync<List<ShiftItem>>() ?? [])
+        .Where(s => s is { Published: true, Running: true, Ended: false, UnitId: not null }).OrderBy(s => s.Id)];
+    }
+    catch (Exception e) when (e is HttpRequestException or System.Text.Json.JsonException)
+    {
+      _shifts = [];
+    }
+  }
+
+  private async Task LoadAsync()
+  {
+    _busy = true;
+    _error = null;
+    try
+    {
+      var query = new List<string> { $"skip={_skip}", $"take={PageSize}" };
+      if (_state.Length > 0) query.Add("state=" + Uri.EscapeDataString(_state));
+      if (_status.Length > 0) query.Add("status=" + Uri.EscapeDataString(_status));
+      if (_shift.Length > 0) query.Add("shiftId=" + Uri.EscapeDataString(_shift));
+      using var response = await Api.GetAsync("api/elsa/runs?" + string.Join('&', query));
+      if (response.StatusCode == HttpStatusCode.NotFound)
+      {
+        _nothing = true;
+        return;
+      }
+
+      response.EnsureSuccessStatusCode();
+      _nothing = false;
+      _page = await response.Content.ReadFromJsonAsync<RunPage>();
+    }
+    catch (HttpRequestException)
+    {
+      _error = L["The server could not be reached. Try again."];
+    }
+    finally
+    {
+      _busy = false;
+    }
+  }
+}
