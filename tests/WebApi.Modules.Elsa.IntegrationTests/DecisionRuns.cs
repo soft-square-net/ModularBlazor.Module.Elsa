@@ -459,7 +459,7 @@ public class DecisionRuns(PostgresServer server) : IAsyncLifetime
     }
 
     /// <summary>Holds every workflow permission in one scope, or in none.</summary>
-    private sealed record Holder(string? Scope) : IAccessScopes
+    internal sealed record Holder(string? Scope) : IAccessScopes
     {
         public string? UserId => "viewer";
         public Task<bool> HasPermissionAsync(string permission, CancellationToken ct = default) =>
@@ -668,9 +668,9 @@ public class DecisionRuns(PostgresServer server) : IAsyncLifetime
         return new Api(app, new HttpClient { BaseAddress = new Uri(address + "/") });
     }
 
-    private sealed record Answer(HttpStatusCode Status, string Text, bool NoStore);
+    internal sealed record Answer(HttpStatusCode Status, string Text, bool NoStore);
 
-    private sealed class Api(WebApplication app, HttpClient client) : IAsyncDisposable
+    internal sealed class Api(WebApplication app, HttpClient client) : IAsyncDisposable
     {
         public async Task<Answer> GetAsync(string address, string? user, string tenant = Tenants.A)
         {
@@ -689,7 +689,7 @@ public class DecisionRuns(PostgresServer server) : IAsyncLifetime
         }
     }
 
-    private sealed class HeaderUser(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
+    internal sealed class HeaderUser(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
         : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
     {
         protected override Task<AuthenticateResult> HandleAuthenticateAsync() =>

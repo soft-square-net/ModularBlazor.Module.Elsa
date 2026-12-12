@@ -54,15 +54,15 @@ public sealed class DecisionListEndpoints : ICarterModule
                 HttpContext http, CancellationToken ct) =>
             {
                 http.Response.Headers.CacheControl = "no-store";
-                if (tenant.TenantId is not { } tenantId) return Results.NotFound();
+                if (tenant.TenantId is null) return Results.NotFound();
                 if (!(await PressAccess.OfAsync(access, ct)).Run.Tenant) return Results.NotFound();
 
-                var board = (IDecisionBoard)http.RequestServices.GetService(typeof(IDecisionBoard))!;
+                // The module's container, in the request's tenant scope: IDecisionBoard is only in the engine's.
+                var store = (DecisionStore)http.RequestServices.GetService(typeof(DecisionStore))!;
                 var clock = (TimeProvider)http.RequestServices.GetService(typeof(TimeProvider))!;
                 var now = clock.GetUtcNow();
                 var (from, count) = DecisionListRules.Paging(skip, take);
-                var (rows, total) = await board.InStoreAsync(tenantId,
-                    (store, token) => store.OpenPageAsync(overdue == true, now, from, count, token), ct);
+                var (rows, total) = await store.OpenPageAsync(overdue == true, now, from, count, ct);
                 return Results.Json(new DecisionListPage([.. rows.Select(r => DecisionListRules.Of(r, now))], total));
             })
             .RequireAuthorization()
