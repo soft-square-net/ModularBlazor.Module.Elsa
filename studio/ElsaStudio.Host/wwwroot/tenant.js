@@ -13,6 +13,12 @@
     }
     window.elsaStudioTenant = function () { return sessionStorage.getItem(key); };
 
+    // Studio has no page at its own root (it says there is nothing at the address): open the workflow definitions.
+    var root = new URL(document.baseURI).pathname;
+    if (window.location.pathname === root || window.location.pathname + '/' === root) {
+        window.location.replace('workflows/definitions' + window.location.search);
+    }
+
     // ?viewer=1: the frame shows one run and signs in as the read-only client, which the module refuses every write.
     // Kept in this window only: the editor's tab shares the session storage and must not become a viewer.
     var viewer = new URLSearchParams(window.location.search).get('viewer') === '1';

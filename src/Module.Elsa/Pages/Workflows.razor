@@ -74,7 +74,9 @@
   private DefinitionPage? _page;
   private bool _nothing;
   private string? _error;
-  private string _studio = "studio/elsa/";
+  // Studio has no page at its own root: its workflow definitions are its start page.
+  private const string StudioHome = "studio/elsa/workflows/definitions";
+  private string _studio = StudioHome;
 
   [CascadingParameter] private Task<AuthenticationState>? Authentication { get; set; }
 
@@ -105,10 +107,10 @@
   /// </summary>
   private async Task<string> StudioAddressAsync()
   {
-    if (Clients.CreateClient(HttpClientNames.WebApi).BaseAddress is not { } gateway) return "studio/elsa/";
+    if (Clients.CreateClient(HttpClientNames.WebApi).BaseAddress is not { } gateway) return StudioHome;
     var tenant = Authentication is null ? null : (await Authentication).User.FindFirst("tenant")?.Value;
     var culture = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "ar" ? "ar" : "en";
     var query = (tenant is { Length: > 0 } ? $"tenant={Uri.EscapeDataString(tenant)}&" : "") + $"culture={culture}";
-    return new Uri(gateway, "studio/elsa/?" + query).AbsoluteUri;
+    return new Uri(gateway, StudioHome + "?" + query).AbsoluteUri;
   }
 }
