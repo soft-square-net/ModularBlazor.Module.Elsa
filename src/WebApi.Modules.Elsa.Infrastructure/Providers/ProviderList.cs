@@ -24,15 +24,27 @@ public sealed class ProviderListEndpoints : ICarterModule
         app.MapGet("providers", async (ITenantContext tenant, IAccessScopes access, HttpContext http, CancellationToken ct) =>
             {
                 http.Response.Headers.CacheControl = "no-store";
-                if (tenant.TenantId is null) return Results.NotFound();
+                if (tenant.TenantId is not { } tenantId) return Results.NotFound();
                 if (!(await PressAccess.OfAsync(access, ct)).Run.Tenant) return Results.NotFound();
-                if (http.RequestServices.GetService(typeof(ProviderDirectory)) is not ProviderDirectory directory)
-                    return Results.Json(new ProviderPage([], []));
 
-                return Results.Json(new ProviderPage(
-                    [.. directory.Listed().Select(p => new ProviderItem(p.Domain, p.Provider.Module, p.Provider.Version))
-                        .OrderBy(p => p.Domain, StringComparer.Ordinal).ThenBy(p => p.Module, StringComparer.Ordinal)],
-                    directory.Problems()));
+                // The directory is in the engine's container, not the module's: with per-tenant engines, the caller's.
+                var engine = (IElsaRunner)http.RequestServices.GetService(typeof(IElsaRunner))!;
+                try
+                {
+                    return Results.Json(await engine.RunInTenantAsync(tenantId, (services, _) =>
+                    {
+                        var directory = (ProviderDirectory)services.GetService(typeof(ProviderDirectory))!;
+                        return Task.FromResult(new ProviderPage(
+                            [.. directory.Listed().Select(p => new ProviderItem(p.Domain, p.Provider.Module, p.Provider.Version))
+                                .OrderBy(p => p.Domain, StringComparer.Ordinal).ThenBy(p => p.Module, StringComparer.Ordinal)],
+                            directory.Problems()));
+                    }, ct));
+                }
+                catch (ElsaTenantUnavailableException exception)
+                {
+                    // A tenant with no engine lists nothing, and that is the problem with its setup.
+                    return Results.Json(new ProviderPage([], [exception.Message]));
+                }
             })
             .RequireAuthorization()
             .WithName("Elsa_Providers")

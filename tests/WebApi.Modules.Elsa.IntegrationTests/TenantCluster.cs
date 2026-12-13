@@ -116,7 +116,7 @@ internal sealed class TenantReplica : IAsyncDisposable
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    public static ServiceProvider Host(TenantCluster cluster)
+    public static ServiceProvider Host(TenantCluster cluster, Action<IServiceCollection>? configureHost = null)
     {
         var host = new ServiceCollection();
         host.AddLogging(logging => logging.SetMinimumLevel(LogLevel.Warning).AddSimpleConsole());
@@ -129,10 +129,12 @@ internal sealed class TenantReplica : IAsyncDisposable
         // The module's own tables, in the database of the scope's tenant.
         host.AddDecisionTables(services =>
             cluster.Databases.ConnectionString(services.GetRequiredService<ITenantContext>().Tenant!));
+        configureHost?.Invoke(host);
         return host.BuildServiceProvider();
     }
 
-    public static IConfiguration Settings(string? shippedFolder = null) =>
+    public static IConfiguration Settings(string? shippedFolder = null,
+        IReadOnlyDictionary<string, string?>? overrides = null) =>
         new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Elsa:PerTenantDatabases"] = "true",
@@ -141,18 +143,21 @@ internal sealed class TenantReplica : IAsyncDisposable
             ["Elsa:PlatformApiBaseUrl"] = "http://api.test",
             ["Identity:ElsaClient:ClientSecret"] = "test",
             ["Elsa:Newsroom:TimerSweepGrace"] = "00:00:00"
-        }).Build();
+        }).AddInMemoryCollection(overrides ?? new Dictionary<string, string?>()).Build();
 
     /// <summary>Starts a replica and, as the host does, initializes every active tenant.</summary>
-    public static async Task<TenantReplica> StartAsync(TenantCluster cluster, string? shippedFolder = null)
+    public static async Task<TenantReplica> StartAsync(TenantCluster cluster, string? shippedFolder = null,
+        IReadOnlyDictionary<string, string?>? overrides = null, Action<IServiceCollection>? configureServices = null,
+        Action<IServiceCollection>? configureHost = null)
     {
-        var host = Host(cluster);
-        var settings = Settings(shippedFolder);
+        var host = Host(cluster, configureHost);
+        var settings = Settings(shippedFolder, overrides);
         var engines = new ElsaTenantEngines(host, settings, database => new ElsaEngine(host, settings,
             configureServices: services =>
             {
                 services.AddHttpClient("newsroom-platform").ConfigurePrimaryHttpMessageHandler(() => new FakePlatform());
                 services.AddSingleton<ILiveMessenger>(new RecordingMessenger());
+                configureServices?.Invoke(services);
             }, database: database));
         var replica = new TenantReplica(host, engines, cluster);
         foreach (var tenant in cluster.Directory.All.Where(t => t.IsActive))
