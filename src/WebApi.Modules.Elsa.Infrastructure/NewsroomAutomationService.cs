@@ -80,8 +80,7 @@ internal sealed class NewsroomAutomationClient(HttpClient http, IConfiguration s
             await SendAsync(HttpMethod.Post, $"{api}/api/content/automation/accepted/{id}/assign", tenantId, token, cancellationToken);
         }
 
-        // A schedule is stored by Content. Its own endpoint rechecks due times and performs a version-safe transition.
-        await SendAsync(HttpMethod.Post, $"{api}/api/content/posts/publish-due", tenantId, token, cancellationToken);
+        // Due publishing is Content's own clock (DuePublishing); this poller does not call publish-due.
 
         await HandOverEndedShiftsAsync(api, tenantId, token, cancellationToken);
     }
