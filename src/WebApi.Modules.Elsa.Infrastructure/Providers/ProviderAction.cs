@@ -163,8 +163,8 @@ public sealed class ProviderAction : ProviderActivity
     private async Task<RunCommandRow> PrepareAsync(ActivityExecutionContext context, RecordRunRow run,
         WorkflowActionDefinition action, string tenant, string commandId)
     {
-        var input = Input(context, action);
         var answered = await AnsweredAsync(context, run, action, tenant);
+        var input = Input(context, action, answered is null ? null : DecisionSchema.Answered(answered.Task.ReadAnswer()?.Fields));
         // Before the answer is spent: a command that cannot be built leaves it unused.
         var expected = Expected(context, run, answered);
         var decision = answered is null ? null : await SpendAsync(context, answered, tenant, commandId);
@@ -207,19 +207,30 @@ public sealed class ProviderAction : ProviderActivity
             $"The module has not said which version {run.Record} has: set Expected version.");
     }
 
-    private JsonElement? Input(ActivityExecutionContext context, WorkflowActionDefinition action)
+    /// <summary>
+    /// The command's input, made from the action's input schema. A field the workflow gives no value is taken, by the same
+    /// name, from the fields that the person answered in the Ask user step this command carries out
+    /// (<paramref name="answered"/>), so a typed reason reaches the action as <c>input.reason</c>. A value the workflow
+    /// writes wins; a field that neither gives is left out, and the schema's own check refuses it if it is required.
+    /// </summary>
+    private JsonElement? Input(ActivityExecutionContext context, WorkflowActionDefinition action,
+        IEnumerable<KeyValuePair<string, JsonElement>>? answered)
     {
         if (action.InputSchema is null) return null;
         if (!DecisionSchema.TryRead(action.InputSchema, out var fields, out var problems))
             throw new InvalidOperationException($"The input schema of '{action.Key}' cannot be read: {string.Join(' ', problems)}");
 
+        var answers = answered?.ToDictionary(a => a.Key, a => a.Value, StringComparer.Ordinal);
         var values = new JsonObject();
         foreach (var field in fields)
         {
-            if (!SyntheticProperties.TryGetValue(ProviderTypes.InputName(field.Key), out var property) ||
-                property is not Input input)
-                continue;
-            if (Value(field.Kind, context.Get(input.MemoryBlockReference())) is { } value) values[field.Key] = value;
+            JsonNode? value = null;
+            if (SyntheticProperties.TryGetValue(ProviderTypes.InputName(field.Key), out var property) &&
+                property is Input input)
+                value = Value(field.Kind, context.Get(input.MemoryBlockReference()));
+            if (value is null && answers is not null && answers.TryGetValue(field.Key, out var typed))
+                value = Value(field.Kind, typed);
+            if (value is not null) values[field.Key] = value;
         }
 
         var given = JsonSerializer.SerializeToElement(values);

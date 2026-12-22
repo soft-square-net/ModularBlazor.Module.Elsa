@@ -82,6 +82,18 @@ sends the same bytes under the same command id.
   carries the answerer and the task id. No input names a person. The question gets an extra line, in the engine's
   words in English and Arabic, saying which module and action the answer is sent to and for which record. The module
   checks the person's permission itself.
+* **The fields the person answered.** When the **Ask user** step has *Fields (JSON Schema)* (for example a `reason`),
+  the engine puts each answered field into the command's `input` under the same name, for every input the action's
+  input schema declares and the step does not write itself. So the module reads a typed reason as `input.reason`, with
+  the schema's own type and checks; nothing else is added to the envelope, and no expression is needed. Rules:
+  * A value written in the step wins over the answer of the same name. Leave the input empty to take the answer.
+  * A required input may stay empty at publish when the named Ask user step asks for a field of that name; it is not
+    required at publish then, but at run time. A person who leaves the field out gets the command refused by the
+    action's schema check (the run faults with "The input of '…' does not fit: … required"), nothing sent and the
+    answer unused. Make the field required in the question's schema as well, so the dialog does not allow it.
+  * An optional input the person left out is simply not in `input`.
+  * Without a decision step, or without answered fields, nothing changes: the input is built from the step's inputs only.
+  * Fields the action's schema does not declare are not sent.
 * **Never skipped.** When the provider cannot be used (not listed, no identity, removed, no answer, or an answer that
   may pass such as `503`, a missing route, `403 workflow-caller` or a version conflict), the step waits, writes why to
   the run's journal when the reason changes, and sends the same command again later. A refusal that cannot pass (`400`,

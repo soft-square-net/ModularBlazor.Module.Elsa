@@ -124,8 +124,10 @@ internal sealed class ValidateProviderSteps(IActivityVisitor visitor, ProviderDi
         }
 
         recordTypes.Add(action.RecordType);
+        // A required input may be left to the answer of the Ask user step this action carries out, which asks for it.
+        var answeredKeys = AnswerKeys(commanding, activities);
         if (action.InputSchema is not null && DecisionSchema.TryRead(action.InputSchema, out var fields, out _))
-            foreach (var field in fields.Where(f => f.Required))
+            foreach (var field in fields.Where(f => f.Required && !answeredKeys.Contains(f.Key)))
                 if (!commanding.SyntheticProperties.TryGetValue(ProviderTypes.InputName(field.Key), out var value) ||
                     value is not Input { Expression: not null } input || IsEmpty(input.Expression))
                     problems.Add($"The input '{field.Key}' is required.");
@@ -147,6 +149,29 @@ internal sealed class ValidateProviderSteps(IActivityVisitor visitor, ProviderDi
             problems.Add($"There is not exactly one Ask user step '{stepName}' in this workflow.");
         else if (AskUserDefinition.Keys(asked.Choices?.Expression?.Value) is not { } choices || !choices.Contains(choice))
             problems.Add($"Ask user step '{stepName}' has no choice '{choice}'.");
+    }
+
+    /// <summary>
+    /// The names of the fields that the Ask user step named by <paramref name="step"/> asks for, when it is written and
+    /// readable; none otherwise (the step's own checks say what is wrong with it).
+    /// </summary>
+    private static HashSet<string> AnswerKeys(ProviderAction step, IReadOnlyList<IActivity> activities)
+    {
+        var none = new HashSet<string>(StringComparer.Ordinal);
+        var name = step.DecisionStep?.Expression is { Type: "Literal" or "Object" or "Json" } expression
+            ? Text(expression.Value) : null;
+        if (name is null || ProviderAction.AskStep(activities, name) is not { } asked) return none;
+        if (asked.FieldsSchema?.Expression is not { Type: "Literal" or "Object" or "Json" } schema ||
+            Text(schema.Value) is not { } json)
+            return none;
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            return DecisionSchema.TryRead(document.RootElement, out var fields, out _)
+                ? fields.Select(f => f.Key).ToHashSet(StringComparer.Ordinal)
+                : none;
+        }
+        catch (JsonException) { return none; }
     }
 
     private static bool IsEmpty(Expression expression) =>

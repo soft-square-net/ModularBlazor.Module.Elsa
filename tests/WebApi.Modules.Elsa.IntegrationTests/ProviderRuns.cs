@@ -463,6 +463,110 @@ public sealed partial class ProviderRuns(PostgresServer postgres) : IAsyncLifeti
             .ShouldBe(command.GetProperty("commandId").GetString());
     }
 
+    // The fields the person answered reach the action's input
+
+    [Fact]
+    public async Task ATypedAnswerReachesTheActionAsItsInputOfTheSameName()
+    {
+        var command = await RejectAsync(askFields: Reason, answer: new { reason = "not enough cover", comment = "see HR" });
+        command.GetProperty("input").GetProperty("reason").GetString().ShouldBe("not enough cover");
+        command.GetProperty("input").GetProperty("comment").GetString().ShouldBe("see HR");
+        command.GetProperty("decision").GetProperty("userId").GetString().ShouldBe("maya");
+    }
+
+    [Fact]
+    public async Task AValueTheWorkflowWritesWinsOverTheAnswer()
+    {
+        var command = await RejectAsync(askFields: Reason, answer: new { reason = "typed", comment = "typed" },
+            written: new Input<string?>("written"));
+        command.GetProperty("input").GetProperty("reason").GetString().ShouldBe("written");
+        command.GetProperty("input").GetProperty("comment").GetString().ShouldBe("typed");
+    }
+
+    [Fact]
+    public async Task AnAnswerWithoutAnOptionalFieldLeavesItOutOfTheInput()
+    {
+        var command = await RejectAsync(askFields: Reason, answer: new { reason = "no cover" });
+        var input = command.GetProperty("input");
+        input.GetProperty("reason").GetString().ShouldBe("no cover");
+        input.TryGetProperty("comment", out _).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task WithNoAnsweredFieldAndNoWrittenValueARequiredInputIsStillRefusedAtPublish()
+    {
+        await StartEngineAsync();
+        // The question asks for no fields, and the step writes nothing: nothing can fill the required reason.
+        (await PublishErrorsAsync(RejectFlow(fields: null, written: null))).ShouldContain(e => e.Contains("'reason' is required"));
+        // The question asks for another field only: still nothing.
+        (await PublishErrorsAsync(RejectFlow("""{"type":"object","properties":{"comment":{"type":"string"}}}""", null)))
+            .ShouldContain(e => e.Contains("'reason' is required"));
+    }
+
+    [Fact]
+    public async Task AnAnswerThatLeavesOutAnOptionalAskedFieldSendsNoReasonAndIsRefusedByTheAction()
+    {
+        // The question asks for the reason, the person gives none: the schema's own check refuses the command.
+        await StartEngineAsync();
+        await PublishAsync(RejectFlow(Reason, null));
+        _providers.Submitted("o-1", Record, Definition);
+        await NoticeAsync("submitted", "o-1");
+        await _replica.WaitForAsync(Tenants.A, WorkflowSubStatus.Suspended);
+        var task = await DatabaseAsync(db => db.Set<DecisionTaskRow>().AsNoTracking().SingleAsync(Ct));
+        await using (var scope = _replica.Host.CreateTenantScope(Tenants.A))
+        {
+            var service = new DecisionService(scope.ServiceProvider.GetRequiredService<DecisionStore>(), _grants,
+                _replica.Engine, TimeProvider.System, NullLogger<DecisionService>.Instance);
+            await service.AnswerAsync(Tenants.A, "maya", task.Id,
+                new DecisionAnswerRequest("reject") { Fields = JsonSerializer.SerializeToElement(new { comment = "x" }) }, Ct);
+        }
+
+        var run = await _replica.WaitForAsync(Tenants.A, WorkflowSubStatus.Faulted);
+        run.WorkflowState.Incidents.ShouldContain(i => i.Message.Contains("does not fit") && i.Message.Contains("reason"));
+        _providers.Commands.ShouldBeEmpty();
+    }
+
+    private const string Reason =
+        """{"type":"object","properties":{"reason":{"type":"string"},"comment":{"type":"string"}}}""";
+
+    private async Task<JsonElement> RejectAsync(string askFields, object answer, Input<string?>? written = null)
+    {
+        await StartEngineAsync();
+        await PublishAsync(RejectFlow(askFields, written));
+        _providers.Submitted("o-1", Record, Definition);
+        await NoticeAsync("submitted", "o-1");
+        await _replica.WaitForAsync(Tenants.A, WorkflowSubStatus.Suspended);
+        var task = await DatabaseAsync(db => db.Set<DecisionTaskRow>().AsNoTracking().SingleAsync(Ct));
+        await using (var scope = _replica.Host.CreateTenantScope(Tenants.A))
+        {
+            var service = new DecisionService(scope.ServiceProvider.GetRequiredService<DecisionStore>(), _grants,
+                _replica.Engine, TimeProvider.System, NullLogger<DecisionService>.Instance);
+            (await service.AnswerAsync(Tenants.A, "maya", task.Id,
+                new DecisionAnswerRequest("reject") { Fields = JsonSerializer.SerializeToElement(answer) }, Ct))
+                .Status.ShouldBe(200);
+        }
+
+        await SweepUntilFinishedAsync();
+        return _providers.Commands.ShouldHaveSingleItem().Json;
+    }
+
+    private static Flowchart RejectFlow(string? fields, Input<string?>? written)
+    {
+        var ask = Ask();
+        if (fields is not null) ask.FieldsSchema = new Input<string?>(fields);
+        var reject = new ProviderAction
+        {
+            Id = "reject-step", Type = ProviderTypes.Action(FakeProviders.Module, "reject"), Version = 1,
+            DecisionStep = new Input<string?>("ask"), DecisionChoice = new Input<string?>("reject")
+        };
+        if (written is not null) reject.SyntheticProperties["in:reason"] = written;
+        return new Flowchart
+        {
+            Id = "root", Start = ask, Activities = { ask, reject },
+            Connections = { new Connection(new Endpoint(ask, "reject"), new Endpoint(reject)) }
+        };
+    }
+
     // The version that was asked about
 
     [Fact]
