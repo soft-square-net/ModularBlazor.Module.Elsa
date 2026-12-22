@@ -40,7 +40,7 @@ internal sealed class FakeProviders : HttpMessageHandler
     /// <summary>What a command route answers.</summary>
     public Func<WorkflowCommandEnvelope, string, (HttpStatusCode, object)> Command { get; set; } =
         (envelope, action) => (HttpStatusCode.OK,
-            new WorkflowCommandResponse(action == "approve" ? "approved" : "done", envelope.ExpectedVersion + 1));
+            new WorkflowCommandResponse(action switch { "approve" => "approved", "reject" => "rejected", _ => "done" }, envelope.ExpectedVersion + 1));
 
     public IReadOnlyList<ProviderCall> ModuleCalls
     {
@@ -94,6 +94,13 @@ internal sealed class FakeProviders : HttpMessageHandler
                         """{"type":"object","properties":{"note":{"type":"string"},"paid_days":{"type":"integer"}},"required":["note"]}"""),
                     DecisionPermission = ApprovePermission, DecisionRequired = true,
                     ApproversPath = Approvers is null ? null : "workflow/requests/{id}/approvers"
+                },
+                new WorkflowActionDefinition("reject", 1, "request", "workflow/requests/{id}/reject", Titles("Reject the request"),
+                    [new WorkflowOutcome("rejected", Titles("Rejected"))])
+                {
+                    InputSchema = Schema(
+                        """{"type":"object","properties":{"reason":{"type":"string"},"comment":{"type":"string"}},"required":["reason"]}"""),
+                    DecisionPermission = ApprovePermission, DecisionRequired = true
                 },
                 .. Approvers is null ? Array.Empty<WorkflowActionDefinition>() : [new WorkflowActionDefinition("escalate", 1,
                     "request", "workflow/requests/{id}/escalate", Titles("Escalate"),
