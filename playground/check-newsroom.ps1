@@ -144,11 +144,12 @@ foreach ($need in @(@{ user = $adminSub; permission = 'org.read' }, @{ user = $r
     $held = @((Api GET "identity/grants?userId=$($need.user)").Json) | Where-Object { $_.permission -eq $need.permission -and $_.scope -eq 'tenant' }
     if (-not $held) { Api POST 'identity/grants' @{ userId = $need.user; permission = $need.permission; scope = 'tenant' } | Out-Null }
 }
-# An earlier run's shift may still have the writer checked in: the assignment must start with nobody there.
+# A run that stopped half way left its shift open: the assignment must start with nobody checked in, and the shifts of one
+# unit may not overlap. Only this check's own shifts, the ones the administrator leads, are checked out.
 $from = [Uri]::EscapeDataString([DateTimeOffset]::UtcNow.AddDays(-2).ToString('o'))
 $to = [Uri]::EscapeDataString([DateTimeOffset]::UtcNow.AddDays(1).ToString('o'))
 foreach ($old in @((Api GET "shifts/shifts?from=$from&to=$to").Json) | Where-Object { $_.unitId -eq $section.id -and $_.running }) {
-    if ($old.rota | Where-Object { $_.userId -in $adminSub, $reviewerSub -and $_.checkedInAt -and -not $_.checkedOutAt }) {
+    if ($old.rota | Where-Object { $_.userId -eq $adminSub -and $_.roleKey -eq 'lead-editor' }) {
         Api POST "shifts/shifts/$($old.id)/check-out" | Out-Null
     }
 }
@@ -157,6 +158,7 @@ foreach ($old in @((Api GET "shifts/shifts?from=$from&to=$to").Json) | Where-Obj
 $role = @{ key = 'lead-editor'; nameEn = 'Lead editor'; nameAr = 'كبير المحررين'; permissions = @('content.accept', 'content.assign', 'content.review'); isLead = $true }
 $r = Api POST 'shifts/roles' $role -AllowFailure
 if ($r.Status -ge 400 -and $r.Status -ne 409) { throw "Creating the role -> $($r.Status): $($r.Text)" }
+# Refused (409) while another shift of the Section is open: check the one before it out first.
 function New-Shift {
     $new = (Api POST 'shifts/shifts' @{ unitId = $section.id; startsAt = [DateTimeOffset]::UtcNow.ToString('o')
             endsAt = [DateTimeOffset]::UtcNow.AddHours(2).ToString('o')
@@ -266,7 +268,9 @@ Expect { (Get-PostState) -eq 'InReview' } 'the workflow accepted the post and as
 Step 'The reviewer leaves the shift: Content returns the review, and the workflow assigns it again on the next shift'
 Api POST "shifts/shifts/$($shift.id)/members/$reviewerSub/check-out" | Out-Null
 Expect { (Get-PostState) -eq 'Accepted' } 'Content returned the review to the queue' 120
+Api POST "shifts/shifts/$($shift.id)/check-out" | Out-Null
 $next = New-Shift
+Enter-Shift $next $adminSub
 Enter-Shift $next $reviewerSub
 Expect { (Get-PostState) -eq 'InReview' } 'the workflow assigned the review again' 120
 
@@ -294,7 +298,6 @@ Expect { (Get-Project $project).state -eq 'Published' } 'NewsRoom has the projec
 Check (@(Get-Instances $project).Count -eq 2) 'there are still two instances for the project'
 
 Step 'A second project is killed while its content waits: both workflows are cancelled'
-Api POST "shifts/shifts/$($shift.id)/check-out" | Out-Null
 Api POST "shifts/shifts/$($next.id)/check-out" | Out-Null
 $second = (Api POST 'newsroom/proposals' @{ unitId = $section.id; values = @{ title = "Elsa check $([guid]::NewGuid().ToString('N').Substring(0, 8))" }; suggestedCategories = @($Category) }).Json
 $second = (Api POST "newsroom/proposals/$($second.id)/submit" @{ version = $second.version }).Json
