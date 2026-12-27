@@ -13,6 +13,7 @@ using soft.square.net.WebApi.Contracts.Tenancy;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Data;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Decisions;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Providers;
+using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Runs;
 
 namespace soft.square.net.WebApi.Modules.Elsa.Infrastructure.Problems;
 
@@ -40,9 +41,51 @@ internal sealed class ProblemSweep(
     public async Task SweepAsync(string tenantId, CancellationToken ct)
     {
         await RunsAsync(tenantId, ct);
+        await NewsroomRunsAsync(tenantId, ct);
         await ApprovalsAsync(ct);
         await problems.RaiseDueAsync(After, ct);
         await problems.AlertAsync(ct);
+    }
+
+    /// <summary>How far back a post's run is looked at for a failure: older ones are over or long since seen to.</summary>
+    private static readonly TimeSpan NewsroomLookback = TimeSpan.FromDays(30);
+
+    /// <summary>
+    /// The posts' newsroom runs have no record-run row (they are bound to their post instead), so the sweep above never
+    /// sees them. A recent one that failed is a problem like any other: its contacts are told in "My work", and the
+    /// problem is once only, so a failure someone marked handled does not come back.
+    /// </summary>
+    private async Task NewsroomRunsAsync(string tenantId, CancellationToken ct)
+    {
+        var since = clock.GetUtcNow() - NewsroomLookback;
+        var bindings = await db.Set<RunBindingRow>().AsNoTracking()
+            .Where(b => b.CreatedAt > since)
+            .OrderByDescending(b => b.CreatedAt).Take(Batch)
+            .ToListAsync(ct);
+        if (bindings.Count == 0) return;
+        var keys = bindings.Select(b => ProblemStore.FailedKey(b.InstanceId)).ToList();
+        var seen = (await db.Set<WorkflowProblemRow>().AsNoTracking().Where(p => keys.Contains(p.Key)).Select(p => p.Key).ToListAsync(ct))
+            .ToHashSet(StringComparer.Ordinal);
+        foreach (var binding in bindings.Where(b => !seen.Contains(ProblemStore.FailedKey(b.InstanceId))))
+            await TryAsync(binding.InstanceId, async () =>
+            {
+                var look = await engine.RunInTenantAsync(tenantId, (services, token) => LookNewsroomAsync(services, binding.InstanceId, token), ct);
+                if (look is not { Failed: true }) return;
+                await problems.ObserveAsync(new ProblemSeen(ProblemStore.FailedKey(binding.InstanceId), ProblemKinds.Failed,
+                    ProblemReasons.StepFailed, "content", $"content:post:{binding.PostId}")
+                {
+                    DefinitionId = binding.DefinitionId, InstanceId = binding.InstanceId
+                }, atOnce: true, ct, look.WorkflowName);
+            });
+    }
+
+    private static async Task<RunLook?> LookNewsroomAsync(IServiceProvider services, string instanceId, CancellationToken ct)
+    {
+        var instance = await services.GetRequiredService<IWorkflowInstanceStore>()
+            .FindAsync(new WorkflowInstanceFilter { Id = instanceId }, ct);
+        if (instance is null) return null;
+        var faulted = instance.SubStatus == WorkflowSubStatus.Faulted || instance.WorkflowState.Incidents.Count > 0;
+        return new RunLook(true, faulted, instance.Status == WorkflowStatus.Finished, null);
     }
 
     private async Task RunsAsync(string tenantId, CancellationToken ct)
