@@ -47,6 +47,7 @@
               <th>@L["Version"]</th>
               <th>@L["Status"]</th>
               <th>@L["Changed"]</th>
+              <th>@L["Preview"]</th>
             </tr>
           </thead>
           <tbody>
@@ -58,11 +59,22 @@
                 <td><bdi dir="ltr">@item.Version</bdi></td>
                 <td>@(item.Published ? L["Published"] : L["Draft"])</td>
                 <td>@item.CreatedAt.ToLocalTime().ToString("g", CultureInfo.CurrentCulture)</td>
+                <td>
+                  <button type="button" class="mud-button-root mud-button-outlined mud-button-primary mud-button-small"
+                          aria-pressed="@(_previewed?.DefinitionId == item.DefinitionId)"
+                          aria-label="@L["Preview the JSON of {0}", item.Name]"
+                          @onclick="() => Preview(item)">@L["Preview JSON"]</button>
+                </td>
               </tr>
             }
           </tbody>
         </table>
       </div>
+      @if (_previewed is { } previewed)
+      {
+        <WorkflowPreview DefinitionId="@previewed.DefinitionId" Name="@previewed.Name" />
+        <p><button type="button" class="mud-button-root mud-button-text mud-button-primary mud-button-small" @onclick="() => _previewed = null">@L["Close preview"]</button></p>
+      }
     }
   }
 </div>
@@ -74,6 +86,7 @@
   private DefinitionPage? _page;
   private bool _nothing;
   private string? _error;
+  private DefinitionItem? _previewed;
   // Studio has no page at its own root: its workflow definitions are its start page.
   private const string StudioHome = "studio/elsa/workflows/definitions";
   private string _studio = StudioHome;
@@ -100,6 +113,9 @@
       _error = L["The server could not be reached. Try again."];
     }
   }
+
+  // A second press of the same button closes the preview.
+  private void Preview(DefinitionItem item) => _previewed = _previewed?.DefinitionId == item.DefinitionId ? null : item;
 
   /// <summary>
   /// Elsa Studio is served by the gateway, which need not be where this app is served from: its address is the API's,
