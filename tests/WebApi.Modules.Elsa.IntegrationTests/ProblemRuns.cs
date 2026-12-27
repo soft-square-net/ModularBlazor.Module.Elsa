@@ -12,6 +12,8 @@ using soft.square.net.WebApi.Data.Messaging;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Data;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Newsroom.Platform;
 using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Problems;
+using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Providers;
+using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Runs;
 
 namespace soft.square.net.WebApi.Modules.Elsa.IntegrationTests;
 
@@ -185,6 +187,30 @@ public sealed partial class ProviderRuns
         (await ItemsAsync()).Count.ShouldBe(2);
         // Nothing was restarted or cancelled.
         (await _replica.InstancesAsync(Tenants.A)).ShouldHaveSingleItem().SubStatus.ShouldBe(WorkflowSubStatus.Faulted);
+    }
+
+    [Fact]
+    public async Task AFailedPostRunOfTheNewsroomIsAProblemToo()
+    {
+        await StartEngineAsync();
+        await PublishAsync(Chain(Remind()));
+        _providers.Command = (_, _) => (HttpStatusCode.BadRequest, new { title = "never" });
+        await NameAsync(Contact);
+        var instance = await StuckRunAsync(WorkflowSubStatus.Faulted);
+        // A post's run is bound to its post and has no record-run row: only its binding says whose it is.
+        await DatabaseAsync(db => db.Set<RecordRunRow>().ExecuteDeleteAsync(Ct));
+        await _replica.Engine.Services.GetRequiredService<IRunBindings>().InStoreAsync(Tenants.A, (store, ct) => store.AddAsync(new RunBindingRow
+        {
+            InstanceId = instance, RootInstanceId = instance, ProjectId = Guid.NewGuid(), PostId = 7, PressId = "daily",
+            SectionId = Guid.NewGuid(), DefinitionId = Definition, CreatedAt = DateTimeOffset.UtcNow
+        }, ct), Ct);
+
+        await SweepProblemsAsync(after: "01:00:00");
+        await SweepProblemsAsync(after: "01:00:00");
+
+        var problem = (await RaisedAsync()).ShouldHaveSingleItem();
+        (problem.Kind, problem.Record).ShouldBe(("failed", "content:post:7"));
+        (await ItemsAsync()).ShouldHaveSingleItem();
     }
 
     [Fact]
