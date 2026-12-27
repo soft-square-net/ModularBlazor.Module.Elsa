@@ -74,6 +74,15 @@ internal static class NewsroomSettings
     /// <summary>How long a manager has to assign a content by hand.</summary>
     public const string ManagerDelay = "Elsa:Newsroom:ManagerDelay";
 
+    /// <summary>How long after a task is due its shift's leads are told (default 1 hour).</summary>
+    public const string LeadAfter = "Elsa:Newsroom:LeadAfter";
+
+    /// <summary>How long after a task is due its unit's manager is told (default 4 hours).</summary>
+    public const string ManagerAfter = "Elsa:Newsroom:ManagerAfter";
+
+    /// <summary>How long after a content task is due it is given to someone else on shift. Empty (the default): never.</summary>
+    public const string ReassignAfter = "Elsa:Newsroom:ReassignAfter";
+
     /// <summary>The shift role that reviews posts; empty when the workflow assigns no reviewer.</summary>
     public const string ReviewerRole = "Elsa:Newsroom:ReviewerRole";
 
@@ -87,6 +96,10 @@ internal static class NewsroomSettings
 
     public static TimeSpan? ManagerDelayOf(IConfiguration settings) =>
         settings.GetValue(ManagerDelay, TimeSpan.FromMinutes(5));
+
+    /// <summary>A time setting, or null when it is empty or not a time.</summary>
+    public static TimeSpan? TimeOf(IConfiguration settings, string key) =>
+        TimeSpan.TryParse(settings[key], System.Globalization.CultureInfo.InvariantCulture, out var time) && time >= TimeSpan.Zero ? time : null;
 
     public static string? ReviewerRoleOf(IConfiguration settings) => settings[ReviewerRole];
 

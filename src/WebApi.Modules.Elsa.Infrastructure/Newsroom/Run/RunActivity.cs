@@ -1,3 +1,4 @@
+using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Newsroom.Workflows;
 using System.Globalization;
 using System.Net;
 using System.Security.Cryptography;
@@ -214,6 +215,9 @@ public abstract class RunActivity : NewsroomActivity
     private protected static WaitStep OnPost(RunBindingRow binding, params string[] more) =>
         WaitStep.For([Subjects.Post(binding.PostId), Subjects.Project(binding.ProjectId), .. more]);
 
-    private protected static TimeSpan After(ActivityExecutionContext context, Input<TimeSpan?>? input, double hours) =>
-        Value(context, input) is { } given && given >= TimeSpan.Zero ? given : TimeSpan.FromHours(hours);
+    /// <summary>The step's own time, else the module setting <paramref name="setting"/>, else <paramref name="hours"/>.</summary>
+    private protected static TimeSpan After(ActivityExecutionContext context, Input<TimeSpan?>? input, string setting, double hours) =>
+        Value(context, input) is { } given && given >= TimeSpan.Zero ? given
+        : NewsroomSettings.TimeOf(context.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>(), setting)
+            ?? TimeSpan.FromHours(hours);
 }

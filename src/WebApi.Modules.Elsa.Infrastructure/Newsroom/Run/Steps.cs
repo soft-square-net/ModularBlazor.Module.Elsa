@@ -138,6 +138,9 @@ public sealed class RunContentTask : RunActivity
     public Input<TimeSpan?> LeadAfter { get; set; } = default!;
     public Input<TimeSpan?> ManagerAfter { get; set; } = default!;
 
+    /// <summary>How long after the due time a task still not handed in is given to someone else on shift; the module's setting when empty (never when that is empty too).</summary>
+    public Input<TimeSpan?> ReassignAfter { get; set; } = default!;
+
     protected override async Task<WaitStep> StepAsync(ActivityExecutionContext context, CancellationToken ct)
     {
         var binding = await ContentRunAsync(context, ct);
@@ -175,10 +178,12 @@ public sealed class RunContentTask : RunActivity
         }
 
         var dueAt = DateTimeOffset.Parse(context.GetProperty<string>(DueProperty)!, CultureInfo.InvariantCulture);
-        var next = await EscalateAsync(context, binding, dueAt, After(context, LeadAfter, 1),
-            After(context, ManagerAfter, 4), content.AssigneeId, unit, ct);
+        var next = await EscalateAsync(context, binding, dueAt, After(context, LeadAfter, NewsroomSettings.LeadAfter, 1),
+            After(context, ManagerAfter, NewsroomSettings.ManagerAfter, 4), content.AssigneeId, unit, ct);
         var wait = OnPost(binding, Subjects.Content(contentId), Subjects.Unit(unit));
         if (next is { } at) wait = wait.Until(at);
+        var reassignAt = ReassignTime(context, dueAt);
+        if (reassignAt is { } when && context.GetProperty<string>(ReassignedProperty) is null) wait = Sooner(wait, when);
 
         if (content.Lock is { } held && held.ExpiresAt > Now(context) && held.HolderId != content.AssigneeId)
         {
@@ -189,6 +194,31 @@ public sealed class RunContentTask : RunActivity
         var shifts = context.GetRequiredService<ShiftsModuleApi>();
         var running = await shifts.RunningAsync(unit, ct);
         var role = Value(context, RoleKey) is { Length: > 0 } key ? key : NewsroomSettings.ContentRoleOf(settings);
+        if (content.AssigneeId is { Length: > 0 } late && reassignAt is { } reassignWhen && Now(context) >= reassignWhen &&
+            Once(context, ReassignedProperty))
+        {
+            // Still not handed in this long after it was due: someone else on shift gets it (once; the old holder and the
+            // leads are told). Nobody else on shift: the alerts above stand, and it stays where it is.
+            if (await ShiftPicker.LeastLoadedAsync(context, running, role, late, ct) is { } other)
+            {
+                var moved = await SendAsync(context, binding, new WorkflowCommandBody(
+                    CommandId(context, "reassign:" + other.UserId, content.Version), "assign", content.Version)
+                {
+                    ContentId = contentId, AssigneeId = other.UserId, DueAt = dueAt
+                }, ct);
+                if (!moved.IsSuccess)
+                {
+                    context.SetProperty<string?>(ReassignedProperty, null); // try again on the next look
+                    return Waiting(context, binding, content, moved.Reason());
+                }
+
+                Hold(context, other.UserId, other.ShiftId);
+                await TellAsync(context, [late, other.UserId, .. await LeadsAsync(context, unit, ct)], TaskReassigned, binding,
+                    new { dueAt, from = late, to = other.UserId }, ct);
+                return Sooner(wait, Soon(context));
+            }
+        }
+
         if (content.AssigneeId is { Length: > 0 } assignee)
         {
             if (running.OrderBy(s => s.Id).FirstOrDefault(s => s.Rota.Any(m => m.UserId == assignee)) is { } on &&
@@ -239,6 +269,18 @@ public sealed class RunContentTask : RunActivity
         Log(context).LogRefusedAssignment(content.Id, 409, why);
         return OnPost(binding, Subjects.Content(content.Id)).Until(Soon(context));
     }
+
+    public const string TaskReassigned = "workflow.task-reassigned";
+    private const string ReassignedProperty = "reassigned";
+
+    /// <summary>
+    /// When a late task is given to someone else: the step's own time, else the module setting
+    /// (<see cref="NewsroomSettings.ReassignAfter"/>), after the due time; null when it never is.
+    /// </summary>
+    private DateTimeOffset? ReassignTime(ActivityExecutionContext context, DateTimeOffset due) =>
+        (Value(context, ReassignAfter) is { } own && own >= TimeSpan.Zero ? own
+            : NewsroomSettings.TimeOf(context.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>(),
+                NewsroomSettings.ReassignAfter)) is { } after ? due + after : null;
 
     private static void Hold(ActivityExecutionContext context, string userId, int shiftId)
     {
