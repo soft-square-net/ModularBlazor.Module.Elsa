@@ -5,6 +5,7 @@
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="..\..\src\WebApi.Modules.Elsa.Infrastructure\WebApi.Modules.Elsa.Infrastructure.csproj" />
+    <Compile Include="..\..\src\Module.Elsa\WorkflowJson.cs" Link="Linked\WorkflowJson.cs" />
   </ItemGroup>
 
 </Project>

@@ -1,0 +1,132 @@
+@using System.Text.Json
+@using Microsoft.JSInterop
+@implements IAsyncDisposable
+@inject IHttpClientFactory Clients
+@inject IStringLocalizerFactory Texts
+@inject MudTailRuntime MudTail
+
+@*
+  A read-only look at one workflow's JSON, as a tree or a diagram (MudTail's json-diagram plugin, shipped by UI.MudTail),
+  next to the list from which it is chosen. It reads the workflow from Elsa's own API as Elsa Studio does, so the press
+  filter and the workflow permission decide what may be read. Nothing here changes a workflow: designing is Elsa Studio's.
+*@
+
+<section class="mud-paper mud-elevation-1" style="padding: 16px; margin-block-start: 16px;" aria-labelledby="@TitleId">
+  <h2 class="mud-typography mud-typography-h6" id="@TitleId"><bdi>@Name</bdi></h2>
+  <p class="mud-typography mud-typography-body2">@L["Read only. Change the workflow in Elsa Studio."]</p>
+  @if (_error is not null)
+  {
+    <p class="mud-typography mud-typography-body2" role="alert" dir="auto">@_error</p>
+  }
+  else if (_json is null)
+  {
+    <p class="mud-typography mud-typography-body2" role="status">@L["Loading…"]</p>
+  }
+  @* The viewer's host stays in the page, so it is created once and told each new workflow. It takes the page's direction (mirrored in Arabic). *@
+  <div @ref="_host" class="mud-tail-json-diagram" hidden="@(_json is null)"></div>
+  @if (_unavailable)
+  {
+    <p class="mud-typography mud-typography-body2" role="alert">@L["The JSON viewer is not available: MudTail is not active or too old."]</p>
+  }
+</section>
+
+@code {
+  /// <summary>The workflow to show; another one replaces what the viewer shows.</summary>
+  [Parameter, EditorRequired] public string DefinitionId { get; set; } = "";
+  [Parameter] public string Name { get; set; } = "";
+
+  private IStringLocalizer? _l;
+  private IStringLocalizer L => _l ??= Texts.Create(typeof(ProblemTexts));
+
+  private ElementReference _host;
+  private IJSObjectReference? _viewer;
+  private DotNetObjectReference<WorkflowPreview>? _self;
+  private string? _json;
+  private string? _error;
+  private bool _unavailable;
+  private bool _disposed;
+  private string? _loaded;   // the definition _json belongs to
+  private string? _sent;     // the definition the viewer shows
+  private string TitleId => "workflow-preview-title";
+
+  protected override async Task OnParametersSetAsync()
+  {
+    if (DefinitionId == _loaded) return;
+    _loaded = DefinitionId;
+    _json = null;
+    _error = null;
+    try
+    {
+      using var response = await Clients.CreateClient(HttpClientNames.WebApi).GetAsync(WorkflowJson.Address(DefinitionId));
+      if (DefinitionId != _loaded) return; // another workflow was chosen meanwhile
+      if (!response.IsSuccessStatusCode)
+      {
+        _error = response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Forbidden
+            ? L["You may not see this workflow."]
+            : L["The workflow could not be loaded."];
+        return;
+      }
+      _json = await response.Content.ReadAsStringAsync();
+    }
+    catch (HttpRequestException)
+    {
+      _error = L["The server could not be reached. Try again."];
+    }
+  }
+
+  protected override async Task OnAfterRenderAsync(bool firstRender)
+  {
+    if (_json is null || _unavailable || _disposed || _sent == _loaded) return;
+    try
+    {
+      if (_viewer is null)
+      {
+        var runtime = await MudTail.GetAsync();
+        if (runtime is null) { Unavailable(); return; }
+        await runtime.InvokeVoidAsync("ensurePlugin", "json-diagram");
+        if (_disposed) return;
+        _self = DotNetObjectReference.Create(this);
+        var options = new Dictionary<string, object?>
+        {
+          ["text"] = _json, ["view"] = "tree", ["expandDepth"] = 2, ["height"] = "480px",
+          ["label"] = Name, ["fileName"] = WorkflowJson.FileName(Name),
+        };
+        _viewer = await runtime.InvokeAsync<IJSObjectReference>("create", "json-diagram", _host, options, _self);
+      }
+      else
+      {
+        await _viewer.InvokeVoidAsync("setData", _json);
+      }
+      _sent = _loaded;
+    }
+    catch (JSException e)
+    {
+      Console.Error.WriteLine($"[WorkflowPreview] {e.Message}");
+      Unavailable();
+    }
+    catch (JSDisconnectedException) { }
+  }
+
+  private void Unavailable()
+  {
+    _unavailable = true;
+    StateHasChanged();
+  }
+
+  /// <summary>MudTail calls this for the viewer's events; the preview needs none.</summary>
+  [JSInvokable]
+  public Task OnMudEvent(string name, JsonElement payload) => Task.CompletedTask;
+
+  public async ValueTask DisposeAsync()
+  {
+    _disposed = true;
+    if (_viewer is { } viewer)
+    {
+      _viewer = null;
+      try { await viewer.InvokeVoidAsync("dispose"); await viewer.DisposeAsync(); }
+      catch (JSDisconnectedException) { }
+      catch (JSException) { /* the runtime may already have disposed every handle */ }
+    }
+    _self?.Dispose();
+  }
+}

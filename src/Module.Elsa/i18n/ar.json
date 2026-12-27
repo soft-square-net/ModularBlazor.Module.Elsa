@@ -97,5 +97,13 @@
   "A unit": "وحدة",
   "Anyone with a right": "كل من يملك حقًا",
   "The record's approvers": "معتمدو السجل",
-  "Nobody can answer it now": "لا يستطيع أحد الإجابة عنه الآن"
+  "Nobody can answer it now": "لا يستطيع أحد الإجابة عنه الآن",
+  "Preview": "معاينة",
+  "Preview JSON": "معاينة JSON",
+  "Preview the JSON of {0}": "معاينة JSON لسير العمل {0}",
+  "Close preview": "إغلاق المعاينة",
+  "Read only. Change the workflow in Elsa Studio.": "للقراءة فقط. غيّر سير العمل في استوديو Elsa.",
+  "The JSON viewer is not available: MudTail is not active or too old.": "عارض JSON غير متاح: MudTail غير مفعّل أو قديم.",
+  "You may not see this workflow.": "لا يحق لك عرض سير العمل هذا.",
+  "The workflow could not be loaded.": "تعذّر تحميل سير العمل."
 }
