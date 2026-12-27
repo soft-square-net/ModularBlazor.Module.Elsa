@@ -191,6 +191,12 @@ Their type names in a definition are `SoftSquare.Newsroom.<name>`.
   work by NewsRoom's count.
 - **A deadline** that passes sends `workflow.deadline-missed` to the running shift's leads, else to the managers of the
   unit or of the nearest unit above it, else to the unit.
+- **Late tasks.** The alert times are module settings: `Elsa:Newsroom:LeadAfter` (default 1 hour after the due time) and
+  `Elsa:Newsroom:ManagerAfter` (default 4 hours); a step's own `LeadAfter` / `ManagerAfter` wins. A content task
+  (`RunContentTask`) can also **reassign**: with `Elsa:Newsroom:ReassignAfter` set (or the step's `ReassignAfter`), a task
+  still not handed in that long after it was due goes, once, to the least loaded other holder of the role on a running
+  shift; the old holder, the new one and the leads get `workflow.task-reassigned`. Empty (the default): never. Nobody
+  else on shift: nothing moves and the alerts stand. Questions to people (hand in, review, publish) only alert.
 - **A project that is published**, in the workflow or by hand (NewsRoom follows Content), ends the waits above with
   `ProjectEnded`. In a `Sequence` the workflow then goes on; in a flowchart, leave the outcome unconnected to end there.
 - **Killing** a project cancels its instances. Until the kill's event arrives, their waits do nothing.

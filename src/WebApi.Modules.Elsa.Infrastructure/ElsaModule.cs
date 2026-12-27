@@ -77,6 +77,9 @@ public sealed class ElsaModule : IRuntimeModule, IModulePipeline
             ["Elsa:Newsroom:TimerSweepGrace"] = "00:00:30",
             ["Elsa:Newsroom:ContentRole"] = "writer",
             ["Elsa:Newsroom:ManagerDelay"] = "00:05:00",
+            ["Elsa:Newsroom:LeadAfter"] = "01:00:00", // a late task: its shift's leads hear this long after it was due
+            ["Elsa:Newsroom:ManagerAfter"] = "04:00:00", // and the unit's manager this long after
+            ["Elsa:Newsroom:ReassignAfter"] = "", // set a time to give a late content task to someone else on shift; empty: never
             ["Elsa:Newsroom:ReviewerRole"] = "", // set only where the workflow owns assignment (Content)
             ["Elsa:Newsroom:ReviewerDelay"] = "00:05:00",
             // Which modules may provide steps and notices to a business domain is listed in Elsa:Providers:{domain}

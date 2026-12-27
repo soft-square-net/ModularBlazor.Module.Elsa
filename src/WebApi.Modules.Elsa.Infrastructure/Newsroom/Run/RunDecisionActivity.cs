@@ -1,3 +1,4 @@
+using soft.square.net.WebApi.Modules.Elsa.Infrastructure.Newsroom.Workflows;
 using System.Globalization;
 using System.Net;
 using System.Text.Json;
@@ -167,7 +168,8 @@ public abstract class RunDecisionActivity : RunActivity
         var unit = Guid.TryParse(assignee.UnitId, out var of) ? of : post.UnitId ?? binding.SectionId;
         if (assignee.UnitId is not null) await AlertIfNobodyOnShiftAsync(context, binding, unit, ct);
         var next = row.DueAt is { } dueAt
-            ? await EscalateAsync(context, binding, dueAt, After(context, LeadAfter, 1), After(context, ManagerAfter, 4),
+            ? await EscalateAsync(context, binding, dueAt, After(context, LeadAfter, NewsroomSettings.LeadAfter, 1),
+                After(context, ManagerAfter, NewsroomSettings.ManagerAfter, 4),
                 assignee.UserId, unit, ct)
             : null;
         var wait = OnPost(binding, Subjects.Unit(unit));

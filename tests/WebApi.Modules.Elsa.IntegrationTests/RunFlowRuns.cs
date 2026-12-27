@@ -489,6 +489,29 @@ public sealed class RunFlowRuns(PostgresServer server) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_content_task_still_open_after_the_reassign_time_goes_to_someone_else_on_shift_once()
+    {
+        _platform.ProcessingMinutes = 0;
+        _platform.Rota.Add(new RotaMember("zed", "writer", false, DateTimeOffset.UtcNow, null));
+        await _replica.DisposeAsync();
+        _replica = await Replica.StartAsync(_database, _platform, _messenger, new Dictionary<string, string?>
+        {
+            ["Elsa:Decisions:RetryAfter"] = "00:00:00",
+            ["Elsa:Newsroom:ManagerDelay"] = "00:00:00",
+            ["Elsa:Newsroom:RetryDelay"] = "00:00:01",
+            ["Elsa:Newsroom:ReassignAfter"] = "00:00:00"
+        });
+
+        await _replica.ApproveAsync(Tenants.A, _project);
+
+        await Replica.UntilAsync(() => _platform.Contents[_content].AssigneeId == "zed", "the content given to the other writer");
+        await Replica.UntilAsync(() => _messenger.Sent.Any(m => m.Type == "workflow.task-reassigned" && m.Target == Producer),
+            "the old holder told");
+        await SignalPostAsync();
+        _platform.Commands.Count(c => c.ContentId == _content && c.Type == "assign").ShouldBe(2); // wren, then zed; never a third
+    }
+
+    [Fact]
     public async Task A_workflow_of_another_press_or_with_a_step_a_press_may_not_use_starts_nothing()
     {
         await PublishLabelledAsync("of-b", "b", new RunReleaseLocks());
